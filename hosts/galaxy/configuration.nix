@@ -210,7 +210,7 @@ in
   # profile rewrites MSR_PKG_POWER_LIMIT to PL1=29W/PL2=44W every 30s --
   # overriding the platform's own DPTF limits and pinning battery draw high.
   # Outside GameMode, leave package power to thermald + the DPTF participant.
-  # The Samsung module temporarily holds MMIO PL1 at 30 W while gaming.
+  # The Samsung module temporarily holds MMIO PL1 at 45 W while gaming.
 
   # more intel stuff
   hardware.graphics = {
