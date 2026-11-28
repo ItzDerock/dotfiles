@@ -2,12 +2,73 @@
 with lib;
 let
   cfg = config.rockcfg.laptop;
+  powerLimit = "/sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw";
+  systemctl = "${pkgs.systemd}/bin/systemctl";
+  powerService = "gamemode-cpu-power.service";
 in {
   options.rockcfg.laptop = {
-    samsung_960XFH = mkEnableOption "Enables specific fixes for Samsung Galaxybook3 Ultra 960XFH (IPU6 Camera)";
+    samsung_960XFH = mkEnableOption "Enables Samsung Galaxy Book3 Ultra 960XFH camera and gaming power fixes";
   };
 
   config = mkIf cfg.samsung_960XFH {  
+    # Adaptive thermald policy clamps MMIO PL1 to 15 W during sustained gaming,
+    # starving the dGPU. Hold the measured 30 W workaround only for GameMode;
+    # leave hardware thermal throttling and NVIDIA Dynamic Boost untouched.
+    programs.gamemode = {
+      enable = true;
+      settings.custom = {
+        start = [ "${systemctl} --no-ask-password start ${powerService}" ];
+        end = [ "${systemctl} --no-ask-password stop ${powerService}" ];
+      };
+    };
+
+    systemd.services.gamemode-cpu-power = {
+      description = "Samsung GameMode CPU power limit";
+      unitConfig.ConditionPathExists = powerLimit;
+      path = [ pkgs.coreutils pkgs.systemd ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        RuntimeDirectory = "gamemode-cpu-power";
+        RuntimeDirectoryMode = "0700";
+      };
+      script = ''
+        cat ${powerLimit} > "$RUNTIME_DIRECTORY/power-limit"
+        if systemctl is-active --quiet thermald.service; then
+          touch "$RUNTIME_DIRECTORY/thermald-active"
+          systemctl stop thermald.service
+        fi
+        printf '30000000\n' > ${powerLimit}
+      '';
+      # ExecStopPost also runs after a failed start. Restart thermald before
+      # restoring PL1: its startup can otherwise replace the saved limit.
+      postStop = ''
+        status=0
+        if [ -e "$RUNTIME_DIRECTORY/thermald-active" ]; then
+          systemctl start thermald.service || status=$?
+        fi
+        if [ -f "$RUNTIME_DIRECTORY/power-limit" ]; then
+          cat "$RUNTIME_DIRECTORY/power-limit" > ${powerLimit} || status=$?
+        fi
+        exit "$status"
+      '';
+    };
+
+    # A daemon crash/logout must not leave thermald paused.
+    systemd.user.services.gamemoded.serviceConfig.ExecStopPost =
+      "${systemctl} --no-ask-password stop ${powerService}";
+
+    security.polkit.extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (action.id == "org.freedesktop.systemd1.manage-units" &&
+            action.lookup("unit") == "${powerService}" &&
+            (action.lookup("verb") == "start" || action.lookup("verb") == "stop") &&
+            subject.isInGroup("wheel")) {
+          return polkit.Result.YES;
+        }
+      });
+    '';
+
     # Raptor lake, so ipu6ep
     hardware.ipu6 = {
       enable = true;

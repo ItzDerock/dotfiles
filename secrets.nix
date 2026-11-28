@@ -1,5 +1,4 @@
-# secrets file
-# not tracked by git cus thats how secrets work 🤫 
+# yeah nothing really secretive in here
 {
-  duke-netid = "very cool net id here";
+  duke-netid = "dx46";
 }

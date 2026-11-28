@@ -1,0 +1,53 @@
+Reject unsupported native GEM attachments before GPU submission.
+
+The generic DRM PRIME exporter invokes drm_gem_object_funcs.pin during
+attachment. Native NVKMS objects with no page list cannot supply the SG table
+required by its mapping callback; reject that attachment with EOPNOTSUPP
+instead of accepting it and later returning ENOMEM during another GPU's work.
+
+Keep the generic exporter identity and NVIDIA's prime_dup path unchanged so
+supported same-device DRM imports and native cross-NVIDIA duplication retain
+their existing shortcuts. Page-backed native objects and other GEM subtypes
+are unchanged. This is containment: client fallback is not guaranteed.
+
+Upstream: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1037
+Target: NVIDIA open kernel modules 615.78.08, modern GEM object callbacks.
+
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-gem.c b/kernel-open/nvidia-drm/nvidia-drm-gem.c
+--- a/kernel-open/nvidia-drm/nvidia-drm-gem.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-gem.c
+@@ -93,6 +93,26 @@ static void nv_drm_gem_vunmap(struct drm_gem_object *gem,
+ }
+ #endif
+ 
++#if !defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
++static int nv_drm_gem_prime_pin(struct drm_gem_object *gem)
++{
++    struct nv_drm_gem_object *nv_gem = to_nv_gem_object(gem);
++
++    /*
++     * Generic PRIME attachments need the SG mapping supplied by this object.
++     * Native vidmem objects without pages cannot provide it. Reject them at
++     * attach time, before another GPU queues work referencing the buffer.
++     * Same-device PRIME imports and NVIDIA prime_dup bypass this callback.
++     */
++    if (nv_gem->ops == &nv_gem_nvkms_memory_ops &&
++        to_nv_nvkms_memory(nv_gem)->pages_count == 0) {
++        return -EOPNOTSUPP;
++    }
++
++    return 0;
++}
++#endif
++
+ #if !defined(NV_DRM_DRIVER_HAS_GEM_FREE_OBJECT) || \
+     !defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
+ static struct drm_gem_object_funcs nv_drm_gem_funcs = {
+@@ -101,6 +121,7 @@ static struct drm_gem_object_funcs nv_drm_gem_funcs = {
+ 
+ #if !defined(NV_DRM_DRIVER_HAS_GEM_PRIME_CALLBACKS)
+     .export  = drm_gem_prime_export,
++    .pin     = nv_drm_gem_prime_pin,
+ #if defined(NV_DRM_GEM_OBJECT_VMAP_HAS_MAP_ARG)
+     .vmap    = nv_drm_gem_vmap,
+     .vunmap  = nv_drm_gem_vunmap,

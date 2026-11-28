@@ -163,10 +163,11 @@ in
     };
   };
 
-  # save alsamixer
-  # On SBG3, the DP audio is muted by default
-  # alsamixer -> f6 -> 0 -> m to unmute (any MM)
+  # Preserve mixer settings, then unmute alsamixer's S/PDIF (0) switch.
+  # This hardware control is not exposed by pavucontrol.
   hardware.alsa.enablePersistence = true;
+  systemd.services.alsa-store.serviceConfig.ExecStartPost =
+    "${pkgs.alsa-utils}/bin/amixer -c sofhdadsp sset IEC958,0 unmute";
 
   # List packages installed in system profile. To search, run:
   # $ nix search wget
@@ -186,7 +187,8 @@ in
     dnsmasq
   ];
 
-  virtualisation.waydroid.enable = true;
+  # Waydroid's crash recovery aborts host FUSE connections, disconnecting SeaDrive.
+  virtualisation.waydroid.enable = false;
   powerManagement.enable = true;
 
   boot = {
@@ -207,7 +209,8 @@ in
   # BD PROCHOT bug, which this machine does not have, and its stock [BATTERY]
   # profile rewrites MSR_PKG_POWER_LIMIT to PL1=29W/PL2=44W every 30s --
   # overriding the platform's own DPTF limits and pinning battery draw high.
-  # Leave package power to thermald + the Raptor Lake DPTF participant.
+  # Outside GameMode, leave package power to thermald + the DPTF participant.
+  # The Samsung module temporarily holds MMIO PL1 at 30 W while gaming.
 
   # more intel stuff
   hardware.graphics = {

@@ -154,8 +154,8 @@ in
     programs.gamemode = {
       enable = true;
       settings.custom = {
-        start = "${pkgs.systemd}/bin/systemctl start gaming.target";
-        end = "${pkgs.systemd}/bin/systemctl stop gaming.target";
+        start = [ "${pkgs.systemd}/bin/systemctl start gaming.target" ];
+        end = [ "${pkgs.systemd}/bin/systemctl stop gaming.target" ];
       };
     };
   };

@@ -80,6 +80,9 @@ in
                 url = "https://raw.githubusercontent.com/CachyOS/kernel-patches/89bb22dec944d4d5b31332f2affbc740665cf0d9/7.3/misc/nvidia/0004-Open-sysfs-config-from-the-userspace-root-on-7.3.patch";
                 hash = "sha256-pruuHakb6tcDDteKFh3t0tyNONSV74evJGc2Qu8dfKk=";
               })
+              # Reject unmappable native PRIME attachments before they can
+              # abort another GPU's compositor; clients may still need fallback.
+              ../patches/nvidia-prime-reject-unmappable.patch
             ];
           });
         };
