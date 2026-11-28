@@ -23,7 +23,7 @@ in {
         signByDefault = true;
       };
 
-      extraConfig = {
+      settings = {
         gpg."ssh".program = "${pkgs._1password-gui}/bin/op-ssh-sign";
         gpg.format = "ssh";
         init.defaultBranch = "main";

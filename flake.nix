@@ -5,12 +5,15 @@
     extra-substituters = [
       "https://nix-community.cachix.org"
       "https://hyprland.cachix.org"
+      # Make the pinned kernel cache available before the new system is activated.
+      "https://cache.lantian.pub/lantian"
       # "https://cuda-maintainers.cachix.org"
       "https://devenv.cachix.org"
     ];
     extra-trusted-public-keys = [
       "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
       "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
+      "lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ="
       # "cuda-maintainers.cachix.org-1:0dq3bujKpuEPMCX6U4WylrUDZ9JyUG0VpVZa7CNfq5E="
     ];
 
@@ -36,22 +39,11 @@
 
     # - HYPRLAND STUFF
     hyprland = {
-      url = "github:hyprwm/Hyprland/v0.57.0";
+      url = "github:hyprwm/Hyprland/v0.57.2";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     hyprpicker.url = "github:hyprwm/hyprpicker";
-
-    hyprland-plugins = {
-      url = "github:hyprwm/hyprland-plugins/v0.57.0";
-      inputs.hyprland.follows = "hyprland";
-    };
-
-    # Not loaded: upstream still needs a Hyprland v0.57 API port.
-    Hyprspace = {
-      url = "github:KZDKM/Hyprspace";
-      inputs.hyprland.follows = "hyprland";
-    };
 
     hyprsplit = {
       url = "github:shezdy/hyprsplit";
@@ -65,8 +57,8 @@
     };
 
     hyprexpo = {
-      # hyprland-git revision verified by upstream CI against Hyprland v0.57.0.
-      url = "github:sandwichfarm/hyprexpo/1db341b523dd833fa6d0f3dde26f17005977b669";
+      # Stable plugin release pinned upstream to the same Hyprland v0.57.2.
+      url = "github:sandwichfarm/hyprexpo/v0.57.2+1";
       inputs.hyprland.follows = "hyprland";
     };
 
@@ -75,8 +67,8 @@
       # url = "github:caelestia-dots/shell";
       url = "path:./external/caelestia-shell";
       inputs.nixpkgs.follows = "nixpkgs";
-      # Qt 6.12 QObject metatype fix: https://github.com/quickshell-mirror/quickshell/pull/1002
-      inputs.quickshell.url = "git+https://git.outfoxxed.me/outfoxxed/quickshell?rev=5d5d49873fe8cf1f99ddfd5006ceb2057c5c9b13";
+      # v0.3.2 includes the Qt 6.12 QObject metatype fix (upstream PR #1002).
+      inputs.quickshell.url = "git+https://git.outfoxxed.me/quickshell/quickshell?ref=refs/tags/v0.3.2";
     };
 
     # cursor theme

@@ -180,14 +180,8 @@ in
     openfreebuds
   ];
 
-  # corsair
-  hardware.ckb-next = {
-    enable = true;
-    # TODO: remove after #444209
-    package = pkgs.ckb-next.overrideAttrs (old: {
-      cmakeFlags = (old.cmakeFlags or [ ]) ++ [ "-DUSE_DBUS_MENU=0" ];
-    });
-  };
+  # Corsair: nixpkgs now uses Qt 6, including its native D-Bus tray support.
+  hardware.ckb-next.enable = true;
 
   # Some programs need SUID wrappers, can be configured further or are
   # started in user sessions.

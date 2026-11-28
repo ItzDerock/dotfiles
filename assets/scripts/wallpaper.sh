@@ -12,8 +12,8 @@ set_wallpaper() {
     return 1
   fi
  
-  # Set wallpaper using swww
-  swww img "$image_path" --transition-type center
+  # Set wallpaper using awww (formerly swww).
+  awww img "$image_path" --transition-type center
   
   # use pywal to create colors
   # --backend wal due to #29

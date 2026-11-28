@@ -14,12 +14,11 @@ rustPlatform.buildRustPackage rec {
   src = fetchFromGitHub {
     owner = "j0ru";
     repo = pname;
-    rev = "ba3e8788c7120c95c4ee963abf3904eb0736cb24";
-    hash = "sha256-exMmqOkDKuyAEdda8gG/uF3+tnQzhJnOJK+sEtZbsZc=";
-    # branch = "feat/dot-desktop-from-xdg";
+    rev = "87103ff44b0e145bee87cdb591c8fefcf8ef2b52";
+    hash = "sha256-1aOk00o1V9UEByuRkqT+YKX5agFFK+hRF126p3kyeS4=";
   };
 
-  cargoHash = "sha256-4x9kEBnYPhhYej0mNmV7jibw6sH8SxVau9tIkIVTen8=";
+  cargoHash = "sha256-B5uOzFbvRC1fgtXmrPyzOt6K6leTm30C4tcKTdXFatg=";
 
   libPath = lib.makeLibraryPath [
     wayland

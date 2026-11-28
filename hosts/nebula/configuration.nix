@@ -1,10 +1,4 @@
 { config, inputs, outputs, pkgs, lib, ... }:
-let
-  homeConfig = import ../../home-manager/home.nix {
-    inherit config pkgs inputs outputs lib;
-    host = "nebula";
-  };
-in
 {
   imports =
     [
@@ -18,19 +12,13 @@ in
       host = "nebula";
     };
 
-    # users = {
-    #   nixos = import ../../home-manager/home.nix;
-    #   nixos.home.username = lib.mkForce "nixos";
-    #   nixos.home.homeDirectory = lib.mkForce "/home/nixos";
-    # };
-    users.nixos = lib.recursiveUpdate
-      homeConfig
-      {
-        home = {
-          username = lib.mkForce "nixos";
-          homeDirectory = lib.mkForce "/home/nixos";
-        };
+    users.nixos = { lib, ... }: {
+      imports = [ ../../home-manager/home.nix ];
+      home = {
+        username = lib.mkForce "nixos";
+        homeDirectory = lib.mkForce "/home/nixos";
       };
+    };
   };
 
   # Experimental features

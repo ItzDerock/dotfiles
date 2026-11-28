@@ -81,7 +81,7 @@ in
     caelestia-cli
     caelestia
 
-    swww
+    awww
     foot
     grimblast
     screen-ocr

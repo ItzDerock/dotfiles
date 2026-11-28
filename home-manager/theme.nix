@@ -13,23 +13,9 @@ let
     builtins.readFile ../assets/scripts/wpaudiochange.py
   );
 
-  # Qt loads this plugin into apps built with nixpkgs' default compiler.
-  # Upstream uses GCC 16, which requires GLIBCXX_3.4.36 and cannot load into
-  # GCC 15 apps. Align the plugin and both Hypr dependencies with the host.
-  hyprqtInputs = inputs.hyprqt6engine.inputs;
-  qtHyprutils = hyprqtInputs.hyprutils.packages.${pkgs.system}.default.override {
-    inherit (pkgs) stdenv;
-  };
-  qtHyprlang = hyprqtInputs.hyprlang.packages.${pkgs.system}.default.override {
-    inherit (pkgs) stdenv;
-    hyprutils = qtHyprutils;
-  };
-  hyprqt6 = (inputs.hyprqt6engine.packages.${pkgs.system}.default.override {
-    inherit (pkgs) stdenv;
-    hyprutils = qtHyprutils;
-    hyprlang = qtHyprlang;
-  }).overrideAttrs (old: {
-    # Enable support for Caelestia's KDE .colors files.
+  hyprqt6 = inputs.hyprqt6engine.packages.${pkgs.system}.default.overrideAttrs (old: {
+    # Upstream's Nix package still omits these optional CMake dependencies;
+    # both are required to load Caelestia's KDE .colors files.
     buildInputs = old.buildInputs ++ [
       pkgs.kdePackages.kconfig
       pkgs.kdePackages.kcolorscheme

@@ -11,13 +11,14 @@
     # Per-package CUDA opt-ins (cudaSupport is not enabled globally — see nixos/nvidia.nix).
     blender = prev.blender.override { cudaSupport = true; };
 
-    # Keep AI support enabled while using the channel's package expression.
+    # darktable 5.6.2 still defaults withAi to false in nixpkgs.
     darktable = prev.darktable.override {
       withAi = true;
     };
 
-    # Keep wxWidgets 3.3 while avoiding compositor-blocked EGL swaps.  Patch the
-    # base through callPackage so the wrapper and all of its data paths use it.
+    # KiCad 10.0.8 still requests swap interval -1 with wxWidgets >= 3.3.3;
+    # keep EGL swaps nonblocking when a compositor occludes an editor.
+    # Patch the base through callPackage so the wrapper and data paths use it.
     kicad = prev.kicad.override {
       callPackage = path: args:
         let package = prev.callPackage path args;
@@ -32,9 +33,9 @@
     # SDCP, prints are never persisted to device storage and verify fails with
     # "Print was not found on the devices storage".
     #
-    # Applied as a patch on top of nixpkgs' libfprint rather than by overriding
-    # `src`, so we keep the 1.94.100 base. The patch is the fork's 18 commits
-    # rebased onto v1.94.100:
+    # Upstream 1.94.100 still lacks SDCP and lists 1C7A:05A5 as unsupported.
+    # Patch nixpkgs' source rather than replacing it: the fork's 18 commits
+    # are rebased onto v1.94.100:
     #   git clone https://gitlab.freedesktop.org/libfprint/libfprint.git
     #   git remote add fork https://github.com/TenSeventy7/libfprint-egismoc-sdcp
     #   git fetch fork && git checkout -b sdcp <fork-rev> && git rebase v1.94.100
@@ -76,7 +77,7 @@
       '';
     });
 
-    # Ghidra has no declarative knob for HiDPI scaling: support/launch.properties
+    # Ghidra 12.2 has no package knob for HiDPI: support/launch.properties
     # (which pins VMARGS_LINUX=-Dsun.java2d.uiScale=1) lives read-only in the store.
     # ghidraRun appends $GHIDRA_JAVA_OPTIONS to the java command line *after* the
     # launch.properties args, and for -D the last one wins, so the env var is enough.
@@ -86,11 +87,8 @@
     #
     # uiScale scales the whole UI (fonts + icons + widgets). For fonts only, swap in
     # -Dfont.size.override=<absolute px>, which is a size not a multiplier.
-    # NOTE: must NOT be named `ghidra`. ghidra's own derivation resolves
-    # `ghidra-extensions` (and through it its gradle mitmCache) out of the *final*
-    # package set, so overriding `pkgs.ghidra` feeds this wrapper's name back into
-    # the inner build, renaming ghidra-deps -> ghidra-<wrapper>-deps and turning a
-    # cache hit into a multi-hour gradle build from source.
+    # Keep the UI preference in this separately consumed wrapper, not in the
+    # package used to build Ghidra extensions.
     ghidra-scaled = prev.symlinkJoin {
       name = "ghidra-scaled-${prev.ghidra.version}";
       paths = [ prev.ghidra ];
@@ -105,7 +103,7 @@
 
     btop = prev.btop.overrideAttrs (old: {
       passthru = (old.passthru or { }) // {
-        # `withoutGpu` is a new package variant of btop.
+        # Galaxy uses this variant: btop 1.4.8 still defaults BTOP_GPU to ON.
         withoutGpu = prev.btop.overrideAttrs (
           final: prev: {
             cmakeFlags = prev.cmakeFlags ++ [ "-DBTOP_GPU=OFF" ];
@@ -116,7 +114,8 @@
 
   };
 
-  # Fix dolphin's empty "Open with" list outside KDE by refreshing ksycoca before launch.
+  # Dolphin 26.08.3 has no nixpkgs launch-time cache refresh. Keep the outside-KDE
+  # workaround for the observed empty "Open with" list; refresh before launch.
   # Do NOT pass a menu file: kservice >= 6.28 dropped $out/etc/xdg/menus/applications.menu,
   # and handing kbuildsycoca6 a nonexistent menu makes it emit a sycoca with zero service
   # groups — exactly the empty application list. With no argument it discovers the menu
@@ -138,7 +137,8 @@
     );
   };
 
-  # Keep Hyprland's pinned packages and the standalone GUI-utils dependency graph.
+  # Keep Hyprland's pinned packages. GUI-utils' default overlay omits its own
+  # dependency overlays; use its standalone package graph for the runtime wrapper.
   hyprland =
     final: _prev:
     let
