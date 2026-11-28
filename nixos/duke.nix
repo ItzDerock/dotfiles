@@ -34,6 +34,8 @@ in
         location = "Duke Campus";
         deviceUri = "lpd://${cfg.netid}@ep-ps-cmp3-pap1.oit.duke.edu/ePrint-OIT";
         model = "drv:///sample.drv/generic.ppd";
+        # The generic PostScript PPD disables duplex until the duplexer is installed.
+        ppdOptions.Option1 = "True";
       }
 
       # { 
