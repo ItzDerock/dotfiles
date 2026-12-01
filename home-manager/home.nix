@@ -117,6 +117,7 @@ in
       (discord.override {
         withVencord = true;
       })
+      sunbird
       thunderbird # need >145 for Exchange
 
       # gaymin
@@ -165,6 +166,16 @@ in
     ++ lib.optionals (builtins.elem host [ "supernova" "galaxy" ]) [
       seadrive # Virtual drive; accounts and cache settings stay GUI-managed.
     ];
+
+  # Take over the upstream installer's local entries, which shadow profile entries.
+  xdg.dataFile."applications/sunbird.desktop" = {
+    source = "${pkgs.sunbird}/share/applications/sunbird.desktop";
+    force = true;
+  };
+  xdg.dataFile."applications/sunbird-gate-only.desktop" = {
+    source = "${pkgs.sunbird}/share/applications/sunbird-gate-only.desktop";
+    force = true;
+  };
 
   # darktable AI (withAi) needs an ONNX Runtime lib it can find. darktable
   # ignores LD_LIBRARY_PATH and only globs FHS paths (empty on NixOS) and

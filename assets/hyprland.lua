@@ -250,6 +250,18 @@ hl.window_rule({
   workspace = "special:mail silent",
 })
 
+-- Keep Zoom's transparent annotation toolbar unfocused and undecorated.
+hl.window_rule({
+  match = { class = "^zoom$", title = "^annotate_toolbar$" },
+  float = true,
+  no_initial_focus = true,
+  no_follow_mouse = true,
+  no_blur = true,
+  no_shadow = true,
+  no_anim = true,
+  decorate = false,
+})
+
 -- Window rules (tag-setters first, then tag-consumers)
 hl.window_rule({
   match = { class = "(blueberry.py|Impala|Wiremix|org.gnome.NautilusPreviewer|com.gabm.satty|com.github.hluk.copyq|About|TUI.float)" },
