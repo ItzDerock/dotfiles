@@ -1,0 +1,17 @@
+MSI Stealth 16 AI+ B3WH: allow the reported 2631EMS1.106 firmware.
+
+This pinned msi-ec revision matches full firmware strings, unlike newer
+upstream revisions which truncate them. Do not force another model's EC
+identity or enable custom fan/shift policies.
+https://github.com/BeardOverflow/msi-ec/issues/685
+
+--- a/msi-ec.c
++++ b/msi-ec.c
+@@ -1695,6 +1695,7 @@ static const char *ALLOWED_FW_G2_10[] __initconst = {
+ 	"15FKIMS1.110", // Stealth A16 AI+ A3XVGG
+ 	"15FLIMS1.107", // Stealth A16 AI+ A3XWHG
+ 	"15FMIBA1.102", // Stealth A16 Mercedes AMG AI+ A3XWGG
++	"2631EMS1.106", // Stealth 16 AI+ B3WH
+ 	"15G2EWS1.107", // CreatorPro Z16HXStudio B13VJTO / B13VKTO
+ 	"15K2EMS1.106", // Cyborg 15 AI A1VFK
+ 	"15K2EMS1.109",

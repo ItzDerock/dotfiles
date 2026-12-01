@@ -174,6 +174,15 @@
           ];
         };
 
+        horizon = nixpkgs.lib.nixosSystem {
+          specialArgs = { inherit inputs outputs; };
+          modules = [
+            ./hosts/horizon/configuration.nix
+            inputs.stylix.nixosModules.stylix
+            inputs.opnix.nixosModules.default
+          ];
+        };
+
         supernova = nixpkgs.lib.nixosSystem {
           specialArgs = { inherit inputs outputs; };
           modules = [

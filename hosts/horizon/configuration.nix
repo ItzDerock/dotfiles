@@ -1,0 +1,125 @@
+{ config, pkgs, inputs, outputs, lib, ... }:
+let
+  secrets = import ../../secrets.nix;
+in
+{
+  imports = [
+    inputs.home-manager.nixosModules.home-manager
+    ../../nixos
+    ../../nixos/laptops/msi-stealth-16-ai.nix
+    ./hardware-configuration.nix
+  ];
+
+  home-manager = {
+    extraSpecialArgs = {
+      inherit inputs outputs;
+      host = "horizon";
+    };
+    users.derock = import ../../home-manager/home.nix;
+  };
+
+  networking.hostName = "horizon";
+  networking.networkmanager = {
+    enable = true;
+    wifi.powersave = true;
+  };
+  networking.firewall = {
+    allowedTCPPortRanges = [ { from = 1714; to = 1764; } ];
+    allowedUDPPortRanges = [ { from = 1714; to = 1764; } ];
+    trustedInterfaces = [ "virbr0" ];
+  };
+
+  i18n.defaultLocale = "en_US.UTF-8";
+  i18n.extraLocaleSettings = lib.genAttrs [
+    "LC_ADDRESS" "LC_IDENTIFICATION" "LC_MEASUREMENT" "LC_MONETARY"
+    "LC_NAME" "LC_NUMERIC" "LC_PAPER" "LC_TELEPHONE" "LC_TIME"
+  ] (_: "en_US.UTF-8");
+  services.xserver.xkb = {
+    layout = "us";
+    variant = "";
+  };
+
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  nixpkgs.config.allowUnfree = true;
+  users.extraGroups.plugdev = { };
+  users.users.derock = {
+    isNormalUser = true;
+    description = "Derock";
+    extraGroups = [ "networkmanager" "wheel" "dialout" "storage" "plugdev" "libvirtd" ];
+  };
+
+  services.tailscale.enable = true;
+  services.flatpak.enable = true;
+  programs.fuse.enable = true;
+  wm.hyprland = {
+    enable = true;
+    debug.enable = false;
+  };
+
+  rockcfg = {
+    greeter.enable = true;
+    onepass.enable = true;
+    syncthing.enable = true;
+    printing.enable = true;
+    laptop.enable = true;
+    wireplumber.enable = true;
+    nvidia.enable = true;
+    vpn.wireguard.enable = true;
+    instantreplay.enable = true;
+    docker = {
+      enable = true;
+      nvidia = true;
+    };
+    networking.enable = true;
+    network-shares.enable = true;
+    embedded-dev.enable = true;
+    duke = {
+      enable = true;
+      netid = secrets.duke-netid;
+    };
+    hardware.sharge.enable = true;
+  };
+
+  # Use platform-managed limits, not galaxy's measured Samsung/i915 power caps.
+  powerManagement.enable = true;
+  services.thermald.enable = true;
+  services.power-profiles-daemon.enable = true;
+  systemd.services.docker.wantedBy = lib.mkForce [ ];
+
+  environment.systemPackages = with pkgs; [
+    vim tmux git powertop firefox foot libgccjit mesa btop.withoutGpu
+    sbctl openfreebuds dnsmasq
+  ];
+  boot.kernelModules = [ "v4l2loopback" ];
+  boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];
+  boot.kernel.sysctl = {
+    "net.ipv4.tcp_mtu_probing" = 1;
+    "kernel.sysrq" = 438;
+    "kernel.panic" = 60;
+  };
+
+  # The moved NVMe's signing keys are not enrolled in the new motherboard.
+  # Disable firmware Secure Boot for the first boot; enroll keys before
+  # switching this host to Lanzaboote. No TPM-bound unlock is assumed here.
+  boot.loader = {
+    systemd-boot.enable = true;
+    grub.enable = false;
+    efi.canTouchEfiVariables = true;
+    efi.efiSysMountPoint = "/boot";
+  };
+  boot.bootspec.enableValidation = true;
+
+  virtualisation.waydroid.enable = false;
+  virtualisation.libvirtd = {
+    enable = true;
+    qemu.vhostUserPackages = with pkgs; [ virtiofsd ];
+  };
+  programs.virt-manager.enable = true;
+  programs.throne = {
+    enable = true;
+    tunMode.enable = true;
+  };
+
+  # Preserve stateful service defaults when moving galaxy's existing install.
+  system.stateVersion = "23.11";
+}

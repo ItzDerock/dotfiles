@@ -55,7 +55,7 @@ in
     inputs.omp.homeManagerModules.default
   ]
   ++ (if host == "supernova" then [ ./overrides/supernova.nix ] else [ ])
-  ++ (if host == "galaxy" then [ ./overrides/galaxy.nix ] else [ ]);
+  ++ (if builtins.elem host [ "galaxy" "horizon" ] then [ ./overrides/galaxy.nix ] else [ ]);
 
   nixpkgs = {
     # You can add overlays here
@@ -163,7 +163,7 @@ in
 
       comma
     ]
-    ++ lib.optionals (builtins.elem host [ "supernova" "galaxy" ]) [
+    ++ lib.optionals (builtins.elem host [ "supernova" "galaxy" "horizon" ]) [
       seadrive # Virtual drive; accounts and cache settings stay GUI-managed.
     ];
 
