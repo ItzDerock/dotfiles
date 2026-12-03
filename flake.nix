@@ -62,6 +62,11 @@
       inputs.hyprland.follows = "hyprland";
     };
 
+    hyprcapture = {
+      url = "github:gfhdhytghd/HyprCapture";
+      inputs.hyprland.follows = "hyprland";
+    };
+
     # Shell
     caelestia = {
       # url = "github:caelestia-dots/shell";

@@ -138,10 +138,18 @@ hl.bind("CTRL + ALT + Delete", hl.dsp.exec_cmd("caelestia shell drawers toggle s
 hl.bind(mod .. " + L", hl.dsp.exec_cmd("loginctl lock-session"))
 
 -- Screenshots
-hl.bind("Print", hl.dsp.exec_cmd("caelestia screenshot"))
-hl.bind("CTRL + Print", hl.dsp.exec_cmd("caelestia screenshot -fr"))
-hl.bind(mod .. " + SHIFT + S", hl.dsp.exec_cmd("screenshot"))
-hl.bind(mod .. " + SHIFT + ALT + S", hl.dsp.exec_cmd("caelestia screenshot region"))
+hl.bind("Print", function()
+  hl.plugin.hyprcapture.open("region")
+end)
+hl.bind("CTRL + Print", function()
+  hl.plugin.hyprcapture.open("fullscreen")
+end)
+hl.bind(mod .. " + SHIFT + S", function()
+  hl.plugin.hyprcapture.open_editor("region")
+end)
+hl.bind(mod .. " + SHIFT + ALT + S", function()
+  hl.plugin.hyprcapture.open("region")
+end)
 hl.bind(mod .. " + SHIFT + T", hl.dsp.exec_cmd("screen-ocr"))
 hl.bind(mod .. " + SHIFT + Print", hl.dsp.exec_cmd("caelestia record -rs"))
 hl.bind("SHIFT + Print", hl.dsp.exec_cmd("caelestia record -r"))
@@ -264,7 +272,7 @@ hl.window_rule({
 
 -- Window rules (tag-setters first, then tag-consumers)
 hl.window_rule({
-  match = { class = "(blueberry.py|Impala|Wiremix|org.gnome.NautilusPreviewer|com.gabm.satty|com.github.hluk.copyq|About|TUI.float)" },
+  match = { class = "(blueberry.py|Impala|Wiremix|org.gnome.NautilusPreviewer|com.github.hluk.copyq|About|TUI.float)" },
   tag = "+floating-window",
 })
 

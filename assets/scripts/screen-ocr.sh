@@ -2,11 +2,11 @@ umask 077
 TEMP_DIR=$(mktemp -d "${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/screen-ocr.XXXXXX")
 trap 'rm -rf -- "$TEMP_DIR"' EXIT
 
-if grimblast save area "$TEMP_DIR/region.png"; then
+if hyprcapture-shot region -o "$TEMP_DIR/region.png"; then
   :
 else
   status=$?
-  # Grimblast exits with 1 when the region selection is cancelled.
+  # HyprCapture exits with 1 when the region selection is cancelled.
   if [[ $status -eq 1 ]]; then
     exit 0
   fi

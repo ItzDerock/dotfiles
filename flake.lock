@@ -522,6 +522,36 @@
         "type": "github"
       }
     },
+    "hyprcapture": {
+      "inputs": {
+        "hyprland": [
+          "hyprland"
+        ],
+        "nixpkgs": [
+          "hyprcapture",
+          "hyprland",
+          "nixpkgs"
+        ],
+        "systems": [
+          "hyprcapture",
+          "hyprland",
+          "systems"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796053599,
+        "narHash": "sha256-1aczd9O91RxD57tLr0m9XT/2fmB2086b17eKVrUPmTM=",
+        "owner": "gfhdhytghd",
+        "repo": "HyprCapture",
+        "rev": "8bdebbe46b812df30d43c79b3663b01c8f73ca2b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "gfhdhytghd",
+        "repo": "HyprCapture",
+        "type": "github"
+      }
+    },
     "hyprcursor": {
       "inputs": {
         "hyprlang": [
@@ -1448,6 +1478,7 @@
         "cachyos-kernel": "cachyos-kernel",
         "caelestia": "caelestia",
         "home-manager": "home-manager",
+        "hyprcapture": "hyprcapture",
         "hyprexpo": "hyprexpo",
         "hyprland": "hyprland",
         "hyprpicker": "hyprpicker",

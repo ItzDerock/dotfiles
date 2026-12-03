@@ -11,7 +11,6 @@ let
   quick-record-script = pkgs.writeScriptBin "quick-record" (
     builtins.readFile ../assets/scripts/quick-record.sh
   );
-  screenshot = pkgs.writeScriptBin "screenshot" (builtins.readFile ../assets/scripts/screenshot.sh);
   remove-background = pkgs.writeScriptBin "remove-background" ''
     #!${pkgs.python3.withPackages (ps: [ ps.rembg ])}/bin/python3
     import argparse
@@ -148,8 +147,6 @@ in
 
       # my scripts
       quick-record-script
-      screenshot
-      satty # screenshot deps
       quick-rmbg
       remove-background
 

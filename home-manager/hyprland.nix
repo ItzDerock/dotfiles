@@ -44,8 +44,11 @@ let
     # Structured attributes do not automatically export the VCS version fallback.
     preBuild = (old.preBuild or "") + "\nexport SETUPTOOLS_SCM_PRETEND_VERSION\n";
   });
-  grimblast = pkgs.grimblast.override {
-    hyprpicker = inputs.hyprpicker.packages.${pkgs.system}.hyprpicker;
+  hyprcapture = inputs.hyprcapture.packages.${pkgs.system}.hyprcapture.override {
+    hyprland = hyprlandPackage;
+    hyprlandPlugins = pkgs.hyprlandPlugins.override {
+      hyprland = hyprlandPackage;
+    };
   };
   screen-ocr-recognize = pkgs.writers.writePython3Bin "screen-ocr-recognize" {
     libraries = [ pkgs.python3Packages.rapidocr ];
@@ -54,7 +57,7 @@ let
     name = "screen-ocr";
     runtimeInputs = [
       pkgs.coreutils
-      grimblast
+      hyprcapture
       pkgs.libnotify
       screen-ocr-recognize
       pkgs.wl-clipboard
@@ -83,7 +86,7 @@ in
 
     awww
     foot
-    grimblast
+    hyprcapture
     screen-ocr
     playerctl
 
@@ -159,6 +162,7 @@ in
     systemd.variables = [ "--all" ];
 
     plugins = [
+      hyprcapture
       # WIN + TAB, show all workspaces
       ((inputs.hyprexpo.packages.${pkgs.system}.hyprexpo.override {
         # Use the exact compositor and plugin toolchain selected by the host overlay.
