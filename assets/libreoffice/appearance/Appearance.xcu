@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-data xmlns:oor="http://openoffice.org/2001/registry" oor:name="Common" oor:package="org.openoffice.Office">
+  <node oor:name="Appearance">
+    <prop oor:name="ApplicationAppearance" oor:op="fuse"><value>2</value></prop>
+    <prop oor:name="UseOnlyWhiteDocBackground" oor:op="fuse"><value>true</value></prop>
+  </node>
+  <node oor:name="Misc">
+    <prop oor:name="SymbolStyle" oor:op="fuse"><value>colibre_dark_svg</value></prop>
+    <prop oor:name="SymbolSet" oor:op="fuse"><value>1</value></prop>
+    <prop oor:name="SidebarIconSize" oor:op="fuse"><value>2</value></prop>
+  </node>
+</oor:component-data>

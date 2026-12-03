@@ -11,9 +11,9 @@ in {
   };
 
   config = mkIf cfg.samsung_960XFH {  
-    # Adaptive thermald policy clamps MMIO PL1 to 15 W during sustained gaming,
-    # starving the dGPU. Use the firmware's 45 W sustained budget for GameMode;
-    # 30 W also limits heavier scenes and competing background workloads.
+    # Adaptive thermald policy clamps MMIO PL1 to 15 W during sustained gaming.
+    # Use 25 W for CPU headroom without the 45 W override competing with the
+    # dGPU for NVIDIA Dynamic Boost's shared power budget.
     # Leave hardware thermal throttling and NVIDIA Dynamic Boost untouched.
     programs.gamemode = {
       enable = true;
@@ -39,7 +39,7 @@ in {
           touch "$RUNTIME_DIRECTORY/thermald-active"
           systemctl stop thermald.service
         fi
-        printf '45000000\n' > ${powerLimit}
+        printf '25000000\n' > ${powerLimit}
       '';
       # ExecStopPost also runs after a failed start. Restart thermald before
       # restoring PL1: its startup can otherwise replace the saved limit.

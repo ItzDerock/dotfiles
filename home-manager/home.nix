@@ -8,6 +8,27 @@
   ...
 }:
 let
+  libreofficeExtensions = pkgs.runCommand "libreoffice-extensions-texmaths-0.52.6" {
+    src = pkgs.fetchurl {
+      url = "https://downloads.sourceforge.net/project/texmaths/0.52.6/TexMaths-0.52.6.oxt";
+      hash = "sha256-xFRVObF8qgQhEKNWv28CYxBhqZDiNLMoZwyy7I7sub4=";
+    };
+    nativeBuildInputs = [ pkgs.unzip ];
+  } ''
+    mkdir -p $out/texmaths
+    # Keep any extensions shipped with LibreOffice.
+    bundled=${pkgs.libreoffice-qt6.unwrapped}/lib/libreoffice/share/extensions
+    if [ -d "$bundled" ]; then
+      cp -rs "$bundled"/. $out/
+    fi
+    unzip -q "$src" -d $out/texmaths
+    # This blue stays legible on both dark and light toolbar backgrounds.
+    substituteInPlace $out/texmaths/icons/{about,eq,numeq,recomp,texmaths,text}.svg \
+      --replace-fail '#295e9e' '#5e91cf'
+    # Bundled defaults leave the user's mutable profile and other settings intact.
+    cp -r ${../assets/libreoffice/appearance} $out/appearance
+  '';
+  texmathsTex = pkgs.texliveSmall.withPackages (ps: [ ps.dvisvgm ps.dvipng ]);
   quick-record-script = pkgs.writeScriptBin "quick-record" (
     builtins.readFile ../assets/scripts/quick-record.sh
   );
@@ -151,7 +172,16 @@ in
       remove-background
 
       # productivity
-      libreoffice-qt6
+      (libreoffice-qt6.override {
+        extraMakeWrapperArgs = [
+          "--add-flags"
+          "-env:BUNDLED_EXTENSIONS=file://${libreofficeExtensions}"
+          "--prefix"
+          "PATH"
+          ":"
+          (lib.makeBinPath [ texmathsTex pkgs.which ])
+        ];
+      })
       hunspell
       hunspellDicts.en_US
       localsend
