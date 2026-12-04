@@ -75,7 +75,8 @@ in
     inputs.omp.homeManagerModules.default
   ]
   ++ (if host == "supernova" then [ ./overrides/supernova.nix ] else [ ])
-  ++ (if builtins.elem host [ "galaxy" "horizon" ] then [ ./overrides/galaxy.nix ] else [ ]);
+  ++ (if builtins.elem host [ "galaxy" "horizon" ] then [ ./overrides/galaxy.nix ] else [ ])
+  ++ (if host == "horizon" then [ ./overrides/horizon.nix ] else [ ]);
 
   nixpkgs = {
     # You can add overlays here

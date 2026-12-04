@@ -16,12 +16,17 @@
     fsType = "vfat";
   };
 
-  # Keep passphrase unlock available; galaxy's TPM enrollment cannot transfer.
+  # TPM2 unlock (PCR 7: Secure Boot state and keys), passphrase as fallback.
+  # Enroll this machine's TPM with systemd-cryptenroll; galaxy's slots can't unlock here.
   boot.initrd.luks.devices = {
-    "luks-42c869fb-4b43-44c5-97ff-136cb326054c".device =
-      "/dev/disk/by-uuid/42c869fb-4b43-44c5-97ff-136cb326054c";
-    "luks-b2c00540-b801-4ae1-bb27-7f5dfaae4194".device =
-      "/dev/disk/by-uuid/b2c00540-b801-4ae1-bb27-7f5dfaae4194";
+    "luks-42c869fb-4b43-44c5-97ff-136cb326054c" = {
+      device = "/dev/disk/by-uuid/42c869fb-4b43-44c5-97ff-136cb326054c";
+      crypttabExtraOpts = [ "tpm2-device=auto" ];
+    };
+    "luks-b2c00540-b801-4ae1-bb27-7f5dfaae4194" = {
+      device = "/dev/disk/by-uuid/b2c00540-b801-4ae1-bb27-7f5dfaae4194";
+      crypttabExtraOpts = [ "tpm2-device=auto" ];
+    };
   };
   swapDevices = [ { device = "/dev/disk/by-uuid/711dedc0-6447-4e74-a8dd-5319c9463afe"; } ];
 

@@ -30,6 +30,7 @@ kernel.stdenv.mkDerivation {
   makeFlags = kernelModuleMakeFlags ++ [
     "-C" "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build"
     "M=$(NIX_BUILD_TOP)/sound/soc/codecs"
+    "INSTALL_MOD_PATH=$(out)"
   ];
   postPatch = ''
     cat > sound/soc/codecs/Makefile <<'EOF'
@@ -38,13 +39,8 @@ kernel.stdenv.mkDerivation {
     EOF
   '';
   buildFlags = [ "modules" ];
-  installPhase = ''
-    runHook preInstall
-    # depmod prioritizes updates/ over the kernel's unpatched codec.
-    install -Dm644 sound/soc/codecs/snd-soc-rt1320-sdw.ko \
-      "$out/lib/modules/${kernel.modDirVersion}/updates/snd-soc-rt1320-sdw.ko"
-    runHook postInstall
-  '';
+  # Kbuild installs in updates/ and generates the required module certificate.
+  installTargets = [ "modules_install" ];
   enableParallelBuilding = true;
 
   meta = {

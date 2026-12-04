@@ -72,8 +72,6 @@
       # url = "github:caelestia-dots/shell";
       url = "path:./external/caelestia-shell";
       inputs.nixpkgs.follows = "nixpkgs";
-      # v0.3.2 includes the Qt 6.12 QObject metatype fix (upstream PR #1002).
-      inputs.quickshell.url = "git+https://git.outfoxxed.me/quickshell/quickshell?ref=refs/tags/v0.3.2";
     };
 
     # cursor theme

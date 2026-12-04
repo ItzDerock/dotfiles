@@ -62,5 +62,121 @@ in
   };
   services.udev.extraRules = ''
     SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="0000:00:02.0", SYMLINK+="dri/igpu"
+    # Let idle PCI devices suspend, including the unused Ethernet controller.
+    ACTION=="add|bind", SUBSYSTEM=="pci", TEST=="power/control", ATTR{power/control}="auto"
   '';
+
+  # Speaker EQ, measured with a Samson G-Track Pro (omni, ~55 cm, 5 positions +
+  # per-channel; ~/speaker-cal) and fitted to: flat 1-8 kHz, slight low-mid lift.
+  # Tames the ~600 Hz resonance and fills the 300-400 / 800 Hz / 2.6 kHz dips.
+  # The amps run in DSP bypass (no speaker protection), so: 4th-order high-pass
+  # at 170 Hz, total boost capped at +4 dB and fully offset by the preamp, i.e.
+  # no frequency ever gets more drive than it could without EQ.
+  #
+  # Psychoacoustic bass ahead of the EQ: the speakers produce nothing below
+  # ~250 Hz, so bass (40-150 Hz) is hard-clipped into a square wave (odd
+  # harmonics at 1/3, 1/5, 1/7 ...), scaled by the bass envelope so harmonics
+  # track the bass level, band-limited to 280 Hz-1 kHz and mixed in. A 70 Hz note
+  # lands at 350/490/630 Hz, where the speakers play; the ear infers the
+  # fundamental. Amount 0.8 by ear (1.0 starts to buzz).
+  #
+  # A WirePlumber smart filter on the Speaker sink: streams to the speakers pass
+  # through it; headphone/HDMI/USB routing and default-sink switching are unchanged.
+  # The graph is mono; filter-chain runs one copy per channel.
+  services.pipewire.extraConfig.pipewire."60-speaker-eq"."context.modules" =
+    let
+      node = name: label: control: { type = "builtin"; inherit name label control; };
+      biquad = name: label: freq: node name label { Freq = freq; Q = 0.707; };
+      linear = name: mult: node name "linear" { Mult = mult; Add = 0.0; };
+    in
+    [
+      {
+        name = "libpipewire-module-filter-chain";
+        flags = [ "nofail" ];
+        args = {
+          "node.description" = "Speaker EQ";
+          "media.name" = "Speaker EQ";
+          "filter.graph" = {
+            nodes = [
+              (node "split" "copy" { })
+              # bass band that drives the harmonic generator
+              (biquad "lp1" "bq_lowpass" 150.0)
+              (biquad "lp2" "bq_lowpass" 150.0)
+              (biquad "hp" "bq_highpass" 40.0)
+              # envelope: |x| smoothed at 12 Hz
+              (node "env" "abs" { })
+              (biquad "envlp1" "bq_lowpass" 12.0)
+              (biquad "envlp2" "bq_lowpass" 12.0)
+              # square wave: x1000 (linear Mult caps at 10) then clamp to +-1
+              (linear "drive1" 10.0)
+              (linear "drive2" 10.0)
+              (linear "drive3" 10.0)
+              (node "sq" "clamp" { Min = -1.0; Max = 1.0; })
+              (node "shape" "mult" { })
+              # keep only harmonics the speakers can play
+              (biquad "hhp1" "bq_highpass" 280.0)
+              (biquad "hhp2" "bq_highpass" 280.0)
+              (biquad "hlp" "bq_lowpass" 1000.0)
+              (linear "amount" 0.8)
+              (node "mix" "mixer" { "Gain 1" = 1.0; "Gain 2" = 1.0; })
+              {
+                type = "builtin";
+                name = "eq";
+                label = "param_eq";
+                config.filters = [
+                  { type = "bq_highshelf"; freq = 0.0; q = 1.0; gain = -4.54; } # preamp
+                  { type = "bq_highpass"; freq = 170.0; q = 0.707; gain = 0.0; }
+                  { type = "bq_highpass"; freq = 170.0; q = 0.707; gain = 0.0; }
+                  { type = "bq_peaking"; freq = 330.0; q = 1.2; gain = 4.0; }
+                  { type = "bq_peaking"; freq = 568.0; q = 0.7; gain = 3.02; }
+                  { type = "bq_peaking"; freq = 593.8; q = 2.28; gain = -10.0; }
+                  { type = "bq_peaking"; freq = 792.4; q = 3.5; gain = 4.0; }
+                  { type = "bq_peaking"; freq = 1190.7; q = 3.5; gain = -4.39; }
+                  { type = "bq_peaking"; freq = 2611.2; q = 3.5; gain = 3.31; }
+                  { type = "bq_peaking"; freq = 4376.3; q = 2.05; gain = -2.27; }
+                ];
+              }
+            ];
+            links = map (l: { output = builtins.elemAt l 0; input = builtins.elemAt l 1; }) [
+              [ "split:Out" "mix:In 1" ]
+              [ "split:Out" "lp1:In" ]
+              [ "lp1:Out" "lp2:In" ]
+              [ "lp2:Out" "hp:In" ]
+              [ "hp:Out" "env:In" ]
+              [ "hp:Out" "drive1:In" ]
+              [ "env:Out" "envlp1:In" ]
+              [ "envlp1:Out" "envlp2:In" ]
+              [ "drive1:Out" "drive2:In" ]
+              [ "drive2:Out" "drive3:In" ]
+              [ "drive3:Out" "sq:In" ]
+              [ "sq:Out" "shape:In 1" ]
+              [ "envlp2:Out" "shape:In 2" ]
+              [ "shape:Out" "hhp1:In" ]
+              [ "hhp1:Out" "hhp2:In" ]
+              [ "hhp2:Out" "hlp:In" ]
+              [ "hlp:Out" "amount:In" ]
+              [ "amount:Out" "mix:In 2" ]
+              [ "mix:Out" "eq:In 1" ]
+            ];
+            inputs = [ "split:In" ];
+            outputs = [ "eq:Out 1" ];
+          };
+          "audio.channels" = 2;
+          "audio.position" = [ "FL" "FR" ];
+          "capture.props" = {
+            "node.name" = "effect_input.speaker_eq";
+            "media.class" = "Audio/Sink";
+            "filter.smart" = true;
+            "filter.smart.name" = "speaker-eq";
+            "filter.smart.target"."node.name" =
+              "alsa_output.pci-0000_00_1f.3-platform-sof_sdw.HiFi__Speaker__sink";
+          };
+          "playback.props" = {
+            "node.name" = "effect_output.speaker_eq";
+            "node.passive" = true;
+            "stream.dont-remix" = true;
+          };
+        };
+      }
+    ];
 }

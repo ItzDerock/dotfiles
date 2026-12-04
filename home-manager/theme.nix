@@ -345,8 +345,7 @@ in
       };
 
       services = {
-        useFahrenheit = false;
-        useFahrenheitPerformance = false;
+        weatherUnits = "celsius";
         gpuType = "generic";
       };
 
@@ -374,6 +373,9 @@ in
   home.file."${config.xdg.configHome}/foot/foot.ini" = {
     text = ''
       font=JetBrainsMono Nerd Font:size=16
+      # Default is one render thread per CPU (16), all woken every frame. Measured on
+      # horizon (full-screen TUI repaint at 30 fps): 84% CPU with 16, 21% single-threaded.
+      workers=0
 
       [colors-dark]
       alpha=0.7

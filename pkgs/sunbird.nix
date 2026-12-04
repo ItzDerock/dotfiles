@@ -16,7 +16,7 @@ let
   # Upstream publishes this binary at a rolling URL; update its hash and version together.
   loader = fetchurl {
     url = "https://assets.sunbird.tools/plugins/libphoenix-linux-x86_64.so";
-    hash = "sha256-P6vugQ9/VkvxrgKT/TL6ifpOZ9eROWpzWddtfGAPHvI=";
+    hash = "sha256-VBqGgV0wqtsYCya44t33shhQSKLrc89yQ4k+AIT1gyg=";
   };
   desktop = makeDesktopItem {
     name = "sunbird";
