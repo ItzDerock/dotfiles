@@ -98,14 +98,18 @@ in
     "kernel.panic" = 60;
   };
 
-  # The moved NVMe's signing keys are not enrolled in the new motherboard.
-  # Disable firmware Secure Boot for the first boot; enroll keys before
-  # switching this host to Lanzaboote. No TPM-bound unlock is assumed here.
+  # Lanzaboote signs systemd-boot and the kernels with galaxy's existing sbctl keys,
+  # which moved with this NVMe. Enroll them on this machine (sbctl enroll-keys
+  # --microsoft) before enabling Secure Boot in firmware.
   boot.loader = {
-    systemd-boot.enable = true;
+    systemd-boot.enable = lib.mkForce false;
     grub.enable = false;
     efi.canTouchEfiVariables = true;
     efi.efiSysMountPoint = "/boot";
+  };
+  boot.lanzaboote = {
+    enable = true;
+    pkiBundle = "/var/lib/sbctl";
   };
   boot.bootspec.enableValidation = true;
 

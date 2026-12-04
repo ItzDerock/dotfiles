@@ -185,6 +185,7 @@
             ./hosts/horizon/configuration.nix
             inputs.stylix.nixosModules.stylix
             inputs.opnix.nixosModules.default
+            inputs.lanzaboote.nixosModules.lanzaboote
           ];
         };
 

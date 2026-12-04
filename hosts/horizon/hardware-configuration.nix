@@ -3,7 +3,8 @@
 {
   imports = [ (modulesPath + "/installer/scan/not-detected.nix") ];
 
-  boot.initrd.availableKernelModules = [ "xhci_pci" "thunderbolt" "nvme" "usbhid" "tpm_tis" ];
+  # vmd: MSI ships Intel VMD/RST enabled; NVMe drives sit behind it.
+  boot.initrd.availableKernelModules = [ "xhci_pci" "thunderbolt" "vmd" "nvme" "usbhid" "tpm_tis" ];
   boot.kernelModules = [ "kvm-intel" ];
 
   fileSystems."/" = {
