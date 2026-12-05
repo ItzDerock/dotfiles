@@ -35,9 +35,11 @@ Measured on battery, power-saver profile, brightness 200/400, dark desktop.
 - **Never enable always-on VRR.** xe disables PSR whenever VRR is active
   (`intel_psr.c`: "Currently PSR doesn't work reliably with VRR enabled").
   `home-manager/overrides/horizon.nix` sets `vrr = 2` (fullscreen only),
-  overriding nwg-displays. Note: with `vrr = 1` Hyprland never engaged VRR
-  (`VRR_ENABLED=0` though the connector reports `vrr_capable=1`); unexplained,
-  check in a fullscreen game with Hyprland debug logs on.
+  overriding nwg-displays. With `vrr = 2`, VRR does engage for fullscreen
+  YouTube (`hyprctl monitors` shows `vrr: true`); with `vrr = 1` it never
+  did (`VRR_ENABLED=0` though the connector reports `vrr_capable=1`).
+- **Panel range is 48-240 Hz** (EDID range limits, fixed 426 kHz line rate), but
+  only the 240 Hz mode is advertised.
 - **powertop/`current_now` are wrong.** The EC reports battery current as a
   16-bit value that wraps: `current_now` ~ -64.28 A means 65536 - 64280 =
   ~1.26 A. powertop's per-device watts (e.g. "Wi-Fi 80 W") are garbage on this
@@ -45,16 +47,90 @@ Measured on battery, power-saver profile, brightness 200/400, dark desktop.
 - **turbostat** cannot read package C-state counters on Panther Lake
   (`Pkg%pc10` unsupported); RAPL needs root.
 
-### Open leads
+### Usage log and A/B test (2026-12-04)
 
-1. **caelestia (quickshell) burns ~20% CPU continuously** (main thread +
-   `QSGRenderThread`), even with nothing visibly animating. Pausing it
-   (SIGSTOP) dropped Hyprland from ~26% to ~19% CPU. Find the animating
-   component; every redraw interrupts PSR and renders at 240 Hz.
-2. Several PCIe devices have runtime PM pinned `on` (Wi-Fi, BT, Ethernet,
-   VMD, ISA bridge, ...); ASPM policy is `default`. Expected gain < 1 W.
-3. If active-use draw stays high: switch the panel to a lower mode on battery
-   and back to 240 Hz on AC automatically.
+Scripts: `~/power-watch/` (`logger.py` + `analyze.py` for a usage log,
+`abtest.py` for alternating A/B steps while a video plays; run with sudo). The
+`psys` RAPL domain reads only ~3 W here and does not cover the whole platform;
+use battery watts minus `package-0` for everything outside the SoC.
+
+37 min of normal use:
+
+| Activity | Brightness | Battery | Package | Uncore | GT0 RC6 |
+|---|---|---|---|---|---|
+| Static dark page (Claude) | 236 | 9.3-10 W | 1.5 W | 0 W | 99% |
+| Mixed browsing | 156-236 | 13 W | 3.1 W | 0.2 W | 89% |
+| KiCad fullscreen | 156 | 17 W | 6 W | 3 W | 66% |
+| YouTube windowed | 400 | 26.5 W | 11.3 W | 7.1 W | 6% (GT0 at 2500 MHz) |
+
+- Outside the SoC, ~8 W on a static dark page at 236, ~15 W with video at 400.
+  On this OLED, white pages at 156 cost more than a dark page at 236.
+- Video decode is on the iGPU (`RDD Process` on `vcs`); dGPU stays D3cold.
+  The GPU load is Hyprland compositing (`rcs` ~35%), not decoding.
+- YouTube Music (pear-desktop, Electron) renderer: 20-35% of a core while
+  playing, ~130% for the first 8 min.
+- caelestia/quickshell averaged ~3% CPU (the earlier ~20% did not reproduce).
+
+A/B, windowed YouTube, brightness 320, 40 s steps (8 s settle), each change
+compared with the baselines on either side. Baselines drifted 20.4 -> 24.4 W
+battery, and package varied by ~0.7 W, so changes under ~1 W are noise.
+
+| Change | Battery | Package | GT0 clock |
+|---|---|---|---|
+| GT0 `max_freq` 1200 MHz | -1.0 W | -1.2 W | 1300 -> 786 MHz |
+| GT0 `min_freq` = RPn + `power_profile` power_saving | +0.4 W | +0.1 W | no change |
+| Blur + shadows off (re-test, `hyprctl eval`, on AC, 3 pairs) | - | 0 / -0.28 / -0.26 W | GT0 RC6 0-5% -> 22-26% |
+| Brightness 320 -> 200 | -1.55 W | (noise) | - |
+| YouTube Music SIGSTOPped | -0.6 W | +0.5 W | - (not measurable) |
+| Fullscreen (`hyprctl dispatch fullscreen 0`) | -1.9 W | -0.4 W | - |
+| Fullscreen + `render:direct_scanout` 1 | (invalid: `hyprctl keyword` was rejected) | | |
+
+Fullscreen saves mostly outside the SoC, consistent with the panel dropping to
+the content rate under VRR (`vrr = 2`), but VRR state was not logged in the test.
+Under the Lua config `hyprctl keyword` answers "unknown request"; set options
+with `hyprctl eval 'hl.config({ ... })'`. The first run's blur and scanout steps
+were no-ops because of this.
+
+120 Hz vs 240 Hz (windowed YouTube, battery, power-saver, 3 pairs): battery
+-1.7 / -2.4 / -2.0 W, package -1.7 / -1.6 / -0.7 W, GT0 RC6 1-17% -> 42-49%.
+Hyprland requests a CVT mode (734.75 MHz, vtotal 1717); xe ignores its timings,
+keeps the panel's fixed mode (1125.275 MHz) and stretches vtotal 1776 -> 3552
+because 120 Hz is inside the 48-240 Hz VRR range. PSR still works at 120 Hz:
+`PSR1 enabled`, `SRDENT` on a static screen.
+
+Applied: GT0 capped at 1200 MHz in power-saver (`igpu-power-saver-cap`,
+`nixos/laptops/msi-stealth-16-ai.nix`); panel at 120 Hz in power-saver
+(`refresh_reconcile()` + `hyprland-refresh` user service,
+`home-manager/overrides/horizon.nix`). Blur stays on: ~0.2 W is not worth the
+readability loss.
+
+### Platform vs panel (2026-12-04)
+
+`~/power-watch/platform.py` (root: PCIe/NVMe/pmc_core dumps, battery W, PC10
+and S0ix from `low_power_idle_*_residency_us`) and `audio.py` (no root).
+
+| Static dark page, battery | Battery | PC10 | S0ix |
+|---|---|---|---|
+| Open WebUI tab open (holds a silent Web Audio stream) | 11.0 W | 0% | 0% |
+| Silent `pw-cat` stream (quantum 256), no tab | 8.3 W | 16% | 4% |
+| ... with `clock.force-quantum` 1024 / 2048 | 8.0 / 7.8 W | 15 / 24% | 4 / 6% |
+| No audio stream | **6.5 W** | 75% | 58-64% |
+| No audio stream, panel off (DPMS) | **2.7 W** | 72% | 53% |
+
+- The panel on a dark static page is ~3.8 W. The old "~8 W outside the SoC"
+  included an open audio stream: any running stream costs ~1.8 W (audio DSP,
+  amps, PipeWire) and blocks PC10/S0ix; the Open WebUI tab cost ~2.7 W more.
+  Firefox keeps a stream open as long as a page's AudioContext runs, silent or not.
+- PCIe is fine: BIOS enables ASPM L1 + L1.2 on both NVMe drives, Ethernet and
+  the Type-C ports (FADT forbids OS ASPM control, so Linux can't change it). Both
+  NVMe drives have APST on and sit in PS4. Wi-Fi power save is on.
+- pmc_core `s0ix_blocker` ranks XHCI first, but letting the MSI MysticLight USB
+  controller (`3-6`, `power/control=on`) autosuspend made things worse (9.2 W,
+  PC10 24%): leave it.
+- The speaker EQ filter chain costs nothing measurable: silent stream 8.3 W with
+  it and 8.3-8.4 W bypassed (`audio.py eq`, 2 pairs). The ~1.8 W is the audio
+  hardware path itself (SOF DSP, SoundWire, amps keeping the package out of
+  PC10); PipeWire already suspends the sink 5 s after the last stream closes.
 
 ## Audio
 

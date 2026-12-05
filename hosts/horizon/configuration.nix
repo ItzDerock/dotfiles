@@ -86,6 +86,16 @@ in
   services.power-profiles-daemon.enable = true;
   systemd.services.docker.wantedBy = lib.mkForce [ ];
 
+  # Goodix 27c6:6090 (goodixmoc, match-on-chip). greetd stays password-only so
+  # pam_gnome_keyring receives the password that unlocks the keyring; greetd's
+  # PAM stack is `substack login`, so fprint is disabled on login (TTY too).
+  # hyprlock reads fprintd over D-Bus itself (auth:fingerprint) in parallel with
+  # PAM; pam_fprintd in its stack would block the password prompt. Declaring
+  # the service also stops hyprlock falling back to /etc/pam.d/su.
+  services.fprintd.enable = true;
+  security.pam.services.login.fprintAuth = false;
+  security.pam.services.hyprlock.fprintAuth = false;
+
   environment.systemPackages = with pkgs; [
     vim tmux git powertop firefox foot libgccjit mesa btop.withoutGpu
     sbctl openfreebuds dnsmasq

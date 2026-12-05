@@ -5,6 +5,23 @@ let
     patches = (old.patches or [ ]) ++ [ ../../patches/msi-ec-stealth-16-ai.patch ];
   });
   rt1320 = kernelPackages.callPackage ../../pkgs/msi-stealth-audio.nix { };
+
+  # Render GT clock limits; the PCI address is fixed, card numbering is not.
+  gtFreq = "/sys/bus/pci/devices/0000:00:02.0/tile0/gt0/freq0";
+  igpuCapApply = pkgs.writeShellApplication {
+    name = "igpu-power-saver-cap-apply";
+    runtimeInputs = [ pkgs.systemd ];
+    text = ''
+      profile=$(busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
+        net.hadess.PowerProfiles ActiveProfile)
+      if [ "$profile" = 's "power-saver"' ]; then
+        max=1200
+      else
+        max=$(cat ${gtFreq}/rp0_freq)
+      fi
+      echo "$max" > ${gtFreq}/max_freq
+    '';
+  };
 in
 {
   # BE213 needs >=7.1; the pinned CachyOS release currently supplies 7.3.6.
@@ -65,6 +82,32 @@ in
     # Let idle PCI devices suspend, including the unused Ethernet controller.
     ACTION=="add|bind", SUBSYSTEM=="pci", TEST=="power/control", ATTR{power/control}="auto"
   '';
+
+  # Cap the iGPU render GT at 1200 MHz in the power-saver profile; full range
+  # otherwise. During windowed YouTube the uncapped GT averaged ~1300 MHz (and
+  # sat at 2500 in one session); capped: -1.2 W package, 786 MHz average, GT
+  # busy share unchanged, so no shortfall (hosts/horizon/NOTES.md).
+  # power-profiles-daemon has no hooks: re-apply on every property change.
+  systemd.services.igpu-power-saver-cap = {
+    description = "Cap iGPU clock in the power-saver profile";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "power-profiles-daemon.service" ];
+    after = [ "power-profiles-daemon.service" ];
+    script = ''
+      ${lib.getExe igpuCapApply}
+      ${lib.getBin pkgs.glib}/bin/gdbus monitor --system --dest net.hadess.PowerProfiles \
+        --object-path /net/hadess/PowerProfiles |
+        while read -r _; do ${lib.getExe igpuCapApply}; done
+    '';
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = 5;
+      # leave the GPU uncapped when the service goes away
+      ExecStopPost = "${pkgs.runtimeShell} -c 'cat ${gtFreq}/rp0_freq > ${gtFreq}/max_freq'";
+    };
+  };
+  # GuC may drop user frequency limits across suspend.
+  powerManagement.resumeCommands = lib.getExe igpuCapApply;
 
   # Speaker EQ, measured with a Samson G-Track Pro (omni, ~55 cm, 5 positions +
   # per-channel; ~/speaker-cal) and fitted to: flat 1-8 kHz, slight low-mid lift.
