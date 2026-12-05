@@ -5,6 +5,7 @@ in
 {
   imports = [
     inputs.home-manager.nixosModules.home-manager
+    inputs.gaze.nixosModules.default
     ../../nixos
     ../../nixos/laptops/msi-stealth-16-ai.nix
     ./hardware-configuration.nix
@@ -95,6 +96,27 @@ in
   services.fprintd.enable = true;
   security.pam.services.login.fprintAuth = false;
   security.pam.services.hyprlock.fprintAuth = false;
+
+  # Face auth for sudo and polkit only (gaze rule sits ahead of fprintd and
+  # unix, both stay as fallbacks); login and hyprlock keep fingerprint/password.
+  # IR only: the RGB camera (and its LED) never opens, works in the dark, and a
+  # screen replay shows nothing under IR. The emitter strobes on its own
+  # (alternating lit/dark frames at 400x360 GREY), so no UVC emitter driving.
+  # usb:VID:PID picks the mono node regardless of v4l2loopback renumbering.
+  # Enroll with `gaze add-face default`, check with `gaze test`.
+  services.gaze = {
+    enable = true;
+    mutableConfig = false;
+    pam.defaultServices = [ "sudo" "polkit-1" ];
+    settings = {
+      cameras = {
+        rgb = "";
+        ir = "usb:5986:11cc";
+      };
+      # IR anti-spoof classifier on top of the eye-motion check; fails closed.
+      liveness.ir_model = true;
+    };
+  };
 
   environment.systemPackages = with pkgs; [
     vim tmux git powertop firefox foot libgccjit mesa btop.withoutGpu

@@ -483,6 +483,26 @@
         "type": "github"
       }
     },
+    "gaze": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796425587,
+        "narHash": "sha256-rl5lD3netDAlJzOyfb5VbQTpLXdi4FJ4Veu76BnsQqc=",
+        "owner": "GunduLabs",
+        "repo": "gaze",
+        "rev": "309aae8f15e29205b4e6af7548ed005fcab3b455",
+        "type": "github"
+      },
+      "original": {
+        "owner": "GunduLabs",
+        "repo": "gaze",
+        "type": "github"
+      }
+    },
     "gnome-shell": {
       "flake": false,
       "locked": {
@@ -1476,6 +1496,7 @@
         "backplane": "backplane",
         "cachyos-kernel": "cachyos-kernel",
         "caelestia": "caelestia",
+        "gaze": "gaze",
         "home-manager": "home-manager",
         "hyprcapture": "hyprcapture",
         "hyprexpo": "hyprexpo",

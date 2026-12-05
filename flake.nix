@@ -117,6 +117,12 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # Face authentication (IR camera) for sudo/polkit on horizon
+    gaze = {
+      url = "github:GunduLabs/gaze";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     # kernel
     cachyos-kernel.url = "github:xddxdd/nix-cachyos-kernel/release";
 
