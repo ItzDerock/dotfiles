@@ -102,6 +102,8 @@ in
   ];
   boot.kernelModules = [ "v4l2loopback" ];
   boot.extraModulePackages = [ config.boot.kernelPackages.v4l2loopback ];
+  # spd5118 (DDR5 SPD hub temp sensor) fails resume with -ENXIO after suspend.
+  boot.blacklistedKernelModules = [ "spd5118" ];
   boot.kernel.sysctl = {
     "net.ipv4.tcp_mtu_probing" = 1;
     "kernel.sysrq" = 438;

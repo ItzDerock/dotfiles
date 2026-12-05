@@ -76,6 +76,8 @@ in
         };
       };
 
+      border.rounding = 0;
+
       bar = {
         clock.showIcon = false;
         scrollActions = {
