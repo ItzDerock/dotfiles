@@ -18,7 +18,7 @@ in
     services.udev.packages = [
       pkgs.platformio-core.udev
       pkgs.probe-rs-tools
-      # outputs.packages.${pkgs.system}.probe-rs-rules
+      # outputs.packages.${pkgs.stdenv.hostPlatform.system}.probe-rs-rules
     ];
   };
 }

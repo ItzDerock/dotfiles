@@ -7,7 +7,7 @@
   ...
 }:
 let
-  pkgs-hypr = inputs.hyprland.inputs.nixpkgs.legacyPackages.${pkgs.system};
+  pkgs-hypr = inputs.hyprland.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
   secrets = import ../../secrets.nix;
 in
 {

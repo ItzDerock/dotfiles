@@ -13,7 +13,7 @@ let
     builtins.readFile ../assets/scripts/wpaudiochange.py
   );
 
-  hyprqt6 = inputs.hyprqt6engine.packages.${pkgs.system}.default.overrideAttrs (old: {
+  hyprqt6 = inputs.hyprqt6engine.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (old: {
     # Upstream's Nix package still omits these optional CMake dependencies;
     # both are required to load Caelestia's KDE .colors files.
     buildInputs = old.buildInputs ++ [

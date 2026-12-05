@@ -8,7 +8,7 @@
   ...
 }:
 let
-  cursorTheme = inputs.rose-pine-hyprcursor.packages.${pkgs.system}.default;
+  cursorTheme = inputs.rose-pine-hyprcursor.packages.${pkgs.stdenv.hostPlatform.system}.default;
   hyprlandPackage = osConfig.programs.hyprland.package;
 
   # caelestia is a relative `path:` input (see flake.nix), which has no git
@@ -35,16 +35,16 @@ let
   };
   caelestiaRev = builtins.substring 0 32 (builtins.baseNameOf (toString caelestiaSrc));
 
-  caelestia = (inputs.caelestia.packages.${pkgs.system}.default.override {
+  caelestia = (inputs.caelestia.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
     rev = caelestiaRev;
   }).overrideAttrs (_: {
     src = caelestiaSrc;
   });
-  caelestia-cli = inputs.caelestia.inputs.caelestia-cli.packages.${pkgs.system}.default.overrideAttrs (old: {
+  caelestia-cli = inputs.caelestia.inputs.caelestia-cli.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (old: {
     # Structured attributes do not automatically export the VCS version fallback.
     preBuild = (old.preBuild or "") + "\nexport SETUPTOOLS_SCM_PRETEND_VERSION\n";
   });
-  hyprcapture = inputs.hyprcapture.packages.${pkgs.system}.hyprcapture.override {
+  hyprcapture = inputs.hyprcapture.packages.${pkgs.stdenv.hostPlatform.system}.hyprcapture.override {
     hyprland = hyprlandPackage;
     hyprlandPlugins = pkgs.hyprlandPlugins.override {
       hyprland = hyprlandPackage;
@@ -97,13 +97,13 @@ in
     hyprcursor # cursor cursorTheme
     rose-pine-cursor
 
-    inputs.hyprpicker.packages.${pkgs.system}.hyprpicker # color picker + freeze screen
+    inputs.hyprpicker.packages.${pkgs.stdenv.hostPlatform.system}.hyprpicker # color picker + freeze screen
     annotator # editor
     kooha # video recorder
 
     # launcher
     kickoff
-    outputs.packages.${pkgs.system}.kickoff-dot-desktop
+    outputs.packages.${pkgs.stdenv.hostPlatform.system}.kickoff-dot-desktop
 
     # display window
     nwg-displays
@@ -164,7 +164,7 @@ in
     plugins = [
       hyprcapture
       # WIN + TAB, show all workspaces
-      ((inputs.hyprexpo.packages.${pkgs.system}.hyprexpo.override {
+      ((inputs.hyprexpo.packages.${pkgs.stdenv.hostPlatform.system}.hyprexpo.override {
         # Use the exact compositor and plugin toolchain selected by the host overlay.
         hyprland = hyprlandPackage;
         hyprlandPlugins = pkgs.hyprlandPlugins.override {

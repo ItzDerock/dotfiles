@@ -8,7 +8,7 @@
 with lib;
 let
   cfg = config.wm.hyprland;
-  pkgs-hypr = inputs.hyprland.inputs.nixpkgs.legacyPackages.${pkgs.system};
+  pkgs-hypr = inputs.hyprland.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system};
   hyprland = if cfg.debug.enable then
     pkgs.hyprland.overrideAttrs (_: {
       separateDebugInfo = true;

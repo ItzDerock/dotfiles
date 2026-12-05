@@ -110,7 +110,7 @@ in
       google-chrome
       firefox
       # microsoft-edge
-      inputs.zen-browser.packages."${pkgs.system}".default
+      inputs.zen-browser.packages."${pkgs.stdenv.hostPlatform.system}".default
       backplane # agentic hardware workspace (via inputs.backplane overlay)
 
       # file browser
@@ -127,7 +127,7 @@ in
 
       # other apps
       mpv
-      inputs.ytm-rs.packages."${pkgs.system}".ytm-rs
+      inputs.ytm-rs.packages."${pkgs.stdenv.hostPlatform.system}".ytm-rs
       obsidian
       inkscape-with-extensions
       darktable # withAi enabled via overlays/default.nix

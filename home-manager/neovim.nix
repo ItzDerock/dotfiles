@@ -7,7 +7,7 @@
   home.packages = with pkgs; [
     ripgrep
     ripgrep-all
-    # inputs.nvchad4nix.packages."${pkgs.system}".nvchad;
+    # inputs.nvchad4nix.packages."${pkgs.stdenv.hostPlatform.system}".nvchad;
   ];
 
   programs.nvchad = {
