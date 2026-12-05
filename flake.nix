@@ -124,6 +124,13 @@
       url = "github:DreamMaoMao/wshowkeys";
       inputs.nixpkgs.follows = "nixpkgs"; # optional
     };
+
+    # fork of grapedjuice/ytm-rs until !736 is merged
+    # https://github.com/grapedjuice/ytm-rs/pull/736
+    ytm-rs = {
+      url = "github:itzderock/ytm-rs";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =

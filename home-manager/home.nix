@@ -127,6 +127,7 @@ in
 
       # other apps
       mpv
+      inputs.ytm-rs.packages."${pkgs.system}".ytm-rs
       obsidian
       inkscape-with-extensions
       darktable # withAi enabled via overlays/default.nix

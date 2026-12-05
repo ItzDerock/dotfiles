@@ -1492,6 +1492,7 @@
         "rose-pine-hyprcursor": "rose-pine-hyprcursor",
         "stylix": "stylix",
         "wshowkeys": "wshowkeys",
+        "ytm-rs": "ytm-rs",
         "zen-browser": "zen-browser"
       }
     },
@@ -1953,6 +1954,26 @@
       "original": {
         "owner": "hyprwm",
         "repo": "xdg-desktop-portal-hyprland",
+        "type": "github"
+      }
+    },
+    "ytm-rs": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796441817,
+        "narHash": "sha256-I71OBSUXNcvvxpEQvOYVszQDk2sXtF5kJeyV5zi7LKQ=",
+        "owner": "itzderock",
+        "repo": "ytm-rs",
+        "rev": "000eb4d726467bb49ed2b9a07b1f48b15da01ee3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "itzderock",
+        "repo": "ytm-rs",
         "type": "github"
       }
     },
