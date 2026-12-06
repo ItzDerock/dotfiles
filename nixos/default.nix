@@ -72,6 +72,7 @@
     corefonts
     vista-fonts
     atkinson-hyperlegible-next
+    (google-fonts.override { fonts = [ "SpaceGrotesk" ]; })
   ];
 
   environment.systemPackages =
