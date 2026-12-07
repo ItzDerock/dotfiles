@@ -188,7 +188,7 @@ in
       hunspellDicts.en_US
       localsend
 
-      teams-for-linux
+      rusty-teams
 
       comma
     ]
