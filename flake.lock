@@ -40,11 +40,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1793770773,
-        "narHash": "sha256-ml27VP69qYJuFVoXhE/sVM22Yi6Psu5BF0Gg/M/ktbQ=",
+        "lastModified": 1796604989,
+        "narHash": "sha256-40yqS1Z7zlYB8o4xYomuvrI5aV1xJfWj+zSQkRabgZA=",
         "owner": "ItzDerock",
         "repo": "backplane-flake",
-        "rev": "853ead203dec9f0bf31c367d8dfa58a11c00bee9",
+        "rev": "18b1ef6dffc8522a65685f716b9bf07a2b45e45a",
         "type": "github"
       },
       "original": {
