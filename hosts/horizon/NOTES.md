@@ -132,6 +132,47 @@ and S0ix from `low_power_idle_*_residency_us`) and `audio.py` (no root).
   hardware path itself (SOF DSP, SoundWire, amps keeping the package out of
   PC10); PipeWire already suspends the sink 5 s after the last stream closes.
 
+## dGPU on USB-C power (2026-12-06)
+
+On a 100 W USB-C PD charger the dGPU sat in P8 at 180 MHz (~12 W) while
+gaming; on battery it ran normally. The cause is the EC's ACPI D-Notifier, not
+the power limit, `nvidia-powerd` or `msi-ec shift_mode`.
+
+- The EC raises queries `0xD1`-`0xD5`; DSDT `_QD1`..`_QD5` do
+  `Notify (\_SB.PC00.RP11.PXSX, 0xD1..0xD5)`. EC field `PDWM` (EC `0x30` bit 2)
+  is set only on USB-C PD power (`0x30`: `0x07` USB-C, `0x02` battery).
+- On USB-C the EC sends **D3** as soon as the GPU draws ~27 W (traced with
+  `drivers/acpi/ec.c` dynamic debug).
+- Holding each level on USB-C (Deadlock running):
+
+| Level | GPU limit | Result |
+|---|---|---|
+| D1 | 58.75 W (boost bursts to 125 W) | P4, 1.4-2.1 GHz, 26-42 W, charger keeps up |
+| D2 | 40 W | P4, 0.9-1.5 GHz, 20-29 W |
+| D3 | 30 W | P8, 180 MHz |
+| D4 | 20 W | P8 |
+| D5 | 10 W | P8 |
+
+- On battery the limit is 55-65 W (Dynamic Boost); on USB-C at D3 it is 30 W.
+  `nvidia-smi -pl` is unsupported on this GPU; `-lgc` cannot override P8.
+- `NVRM: ... failed to get platform power mode from SBIOS` is harmless: the
+  BIOS lacks that optional GPS `_DSM` subfunction; each one marks an EC
+  status-change event.
+- D1 is not sustainable on the 100 W PD charger: once the GPU passes ~44 W the
+  EC drops the USB-C input every ~5 s (EC `0x30` `0x07`->`0x02`, `ADP1` 1->0,
+  battery Discharging for ~2 s) and the driver falls to its battery budget
+  (60 W limit, ~29 W draw). Stopping charging (`charge_control_end_threshold`)
+  changes nothing, and total draw is only ~55-60 W, so it is EC policy or the
+  negotiated contract (no UCSI here to read it). There is no hybrid
+  adapter+battery mode. D2 holds 40 W for 30 s with the input up and charging.
+- Applied: `pkgs/msi-dgpu-dnotifier` registers EC query handlers for
+  `0xD1`-`0xD5` (they run before the firmware's `_Qxx`). On USB-C PD it
+  replaces worse levels with `usbc_level`, which `dgpu-usbc-level` sets from the
+  power profile: performance and balanced D2, power-saver 0 (firmware). D1 by
+  hand (`echo 1 > /sys/module/msi_dgpu_dnotifier/parameters/usbc_level`).
+  Battery and barrel power always get the EC's own level. Only firmware
+  methods are called, so no DSDT override.
+
 ## Audio
 
 - Speaker init: Realtek's DSP-bypass ACPI-table patch, from

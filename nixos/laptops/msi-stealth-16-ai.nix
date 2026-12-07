@@ -22,6 +22,25 @@ let
       echo "$max" > ${gtFreq}/max_freq
     '';
   };
+
+  # dGPU D-Notifier cap on USB-C power, per power profile. Measured on the 100 W
+  # PD charger: D2 holds 40 W steadily; D1 (58.75 W) makes the EC cut the USB-C
+  # input every ~5 s once the GPU passes ~44 W, so D1 is set by hand only.
+  dgpuLevel = "/sys/module/msi_dgpu_dnotifier/parameters/usbc_level";
+  dgpuDnotifier = kernelPackages.callPackage ../../pkgs/msi-dgpu-dnotifier { };
+  dgpuLevelApply = pkgs.writeShellApplication {
+    name = "dgpu-usbc-level-apply";
+    runtimeInputs = [ pkgs.systemd ];
+    text = ''
+      profile=$(busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
+        net.hadess.PowerProfiles ActiveProfile)
+      case "$profile" in
+        's "performance"' | 's "balanced"') level=2 ;;
+        *) level=0 ;;
+      esac
+      echo "$level" > ${dgpuLevel}
+    '';
+  };
 in
 {
   # BE213 needs >=7.1; the pinned CachyOS release currently supplies 7.3.6.
@@ -64,10 +83,10 @@ in
 
   # The normal 1amp topology describes an amplifier bus, not one speaker.
   # No forced topology, Windows-seeded amp state or extracted OEM DSP blobs.
-  boot.extraModulePackages = [ rt1320 msiEc ];
+  boot.extraModulePackages = [ rt1320 msiEc dgpuDnotifier ];
   # Expose EC controls only; leave fan curves and performance modes to firmware.
   # Unknown EC firmware revisions remain rejected by the driver's allowlist.
-  boot.kernelModules = [ "msi-ec" ];
+  boot.kernelModules = [ "msi-ec" "msi-dgpu-dnotifier" ];
 
   # Hybrid/iGPU MUX mode: PRIME IDs must match lspci on the installed machine.
   hardware.nvidia = {
@@ -81,6 +100,8 @@ in
     SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="0000:00:02.0", SYMLINK+="dri/igpu"
     # Let idle PCI devices suspend, including the unused Ethernet controller.
     ACTION=="add|bind", SUBSYSTEM=="pci", TEST=="power/control", ATTR{power/control}="auto"
+    # Charger swaps don't always raise an EC D-Notifier query; re-apply the cap.
+    ACTION=="change", SUBSYSTEM=="power_supply", KERNEL=="ADP1", RUN+="${lib.getExe dgpuLevelApply}"
   '';
 
   # Cap the iGPU render GT at 1200 MHz in the power-saver profile; full range
@@ -106,8 +127,35 @@ in
       ExecStopPost = "${pkgs.runtimeShell} -c 'cat ${gtFreq}/rp0_freq > ${gtFreq}/max_freq'";
     };
   };
-  # GuC may drop user frequency limits across suspend.
-  powerManagement.resumeCommands = lib.getExe igpuCapApply;
+  # GuC may drop user frequency limits across suspend; the dGPU misses
+  # D-Notifier events while powered off.
+  powerManagement.resumeCommands = ''
+    ${lib.getExe igpuCapApply}
+    ${lib.getExe dgpuLevelApply}
+  '';
+
+  # On USB-C PD power the EC drops the dGPU to D3 (30 W, P8 at 180 MHz) once
+  # it draws ~27 W. msi-dgpu-dnotifier replaces worse levels with usbc_level:
+  # performance and balanced D2 (40 W), power-saver firmware.
+  # Battery and barrel power are untouched (hosts/horizon/NOTES.md).
+  systemd.services.dgpu-usbc-level = {
+    description = "Set the dGPU D-Notifier cap on USB-C power from the power profile";
+    wantedBy = [ "multi-user.target" ];
+    wants = [ "power-profiles-daemon.service" ];
+    after = [ "power-profiles-daemon.service" "systemd-modules-load.service" ];
+    script = ''
+      ${lib.getExe dgpuLevelApply}
+      ${lib.getBin pkgs.glib}/bin/gdbus monitor --system --dest net.hadess.PowerProfiles \
+        --object-path /net/hadess/PowerProfiles |
+        while read -r _; do ${lib.getExe dgpuLevelApply}; done
+    '';
+    serviceConfig = {
+      Restart = "always";
+      RestartSec = 5;
+      # hand D-Notifier decisions back to the firmware when the service goes away
+      ExecStopPost = "${pkgs.runtimeShell} -c 'echo 0 > ${dgpuLevel}'";
+    };
+  };
 
   # Speaker EQ, measured with a Samson G-Track Pro (omni, ~55 cm, 5 positions +
   # per-channel; ~/speaker-cal) and fitted to: flat 1-8 kHz, slight low-mid lift.
