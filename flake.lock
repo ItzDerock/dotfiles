@@ -1985,15 +1985,15 @@
         ]
       },
       "locked": {
-        "lastModified": 1796441817,
-        "narHash": "sha256-I71OBSUXNcvvxpEQvOYVszQDk2sXtF5kJeyV5zi7LKQ=",
-        "owner": "itzderock",
+        "lastModified": 1796628006,
+        "narHash": "sha256-dAjaxetPhQpKPI2FepXY4iPAlWBEOE5stgjJ1cQq914=",
+        "owner": "grapedjuice",
         "repo": "ytm-rs",
-        "rev": "000eb4d726467bb49ed2b9a07b1f48b15da01ee3",
+        "rev": "d854d4092f3dca626791b61343831a0bf0ef7593",
         "type": "github"
       },
       "original": {
-        "owner": "itzderock",
+        "owner": "grapedjuice",
         "repo": "ytm-rs",
         "type": "github"
       }

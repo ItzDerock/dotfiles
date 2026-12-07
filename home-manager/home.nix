@@ -206,6 +206,16 @@ in
     force = true;
   };
 
+  # Rusty Teams 0.7.0 drives its sign-in browser by PID and only signals processes
+  # whose comm names a browser; Nix-wrapped Firefox/Zen run as `.zen-wrapped`, so it
+  # can never stop them. Chrome speaks CDP and runs as `chrome`. This file is the
+  # Settings > General > "Teams session browser" choice, now read-only; force
+  # replaces a copy the app wrote itself.
+  xdg.dataFile."rusty-teams-sign-in-browser" = {
+    text = "${pkgs.google-chrome}/bin/google-chrome-stable";
+    force = true;
+  };
+
   # darktable AI (withAi) needs an ONNX Runtime lib it can find. darktable
   # ignores LD_LIBRARY_PATH and only globs FHS paths (empty on NixOS) and
   # ~/.local/lib/onnxruntime-*/ recursively for libonnxruntime.so.* — so expose
