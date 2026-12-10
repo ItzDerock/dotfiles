@@ -165,6 +165,19 @@ in
             enabled = true;
             dangerous = false;
           }
+          {
+            name = "Screen Off";
+            icon = "desktop_access_disabled";
+            description = "Turn off the display; any key turns it back on.";
+            # delay so the launcher closes first; key-press wake: misc.key_press_enables_dpms
+            command = [
+              "bash"
+              "-c"
+              "sleep 0.5; hyprctl eval \"hl.dispatch(hl.dsp.dpms({ action = 'disable' }))\""
+            ];
+            enabled = true;
+            dangerous = false;
+          }
 
           # DEFAULT Caelestia ones
           {

@@ -42,6 +42,9 @@ hl.config({
 
     -- child windows follow parent wksp
     initial_workspace_tracking = true,
+
+    -- wake a DPMS-off screen (launcher "Screen Off", hypridle) on any key
+    key_press_enables_dpms = true,
   },
   dwindle = {
     smart_split = true,

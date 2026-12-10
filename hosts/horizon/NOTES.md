@@ -132,6 +132,40 @@ and S0ix from `low_power_idle_*_residency_us`) and `audio.py` (no root).
   hardware path itself (SOF DSP, SoundWire, amps keeping the package out of
   PC10); PipeWire already suspends the sink 5 s after the last stream closes.
 
+### Music over Bluetooth (2026-12-10)
+
+ytm-rs (0.4.1, rodio/cpal through pipewire-alsa) to FreeBuds Pro 5, AAC,
+brightness 380, power-saver, `~/power-watch/music.py`:
+
+| Step | Battery | Package | PC10 |
+|---|---|---|---|
+| AAC (baseline) | 14.0-14.3 W | 3.1-3.4 W | 2.9% |
+| SBC | 14.8 W | 3.5 W | 2.4% |
+
+- The playback chain is cheap: ytm-rs ~2.4% CPU, pipewire and bluetoothd ~0%.
+  SBC saves nothing over AAC. Package is ~3.3 W of ~14 W; the rest is outside
+  the SoC (mostly the panel at 380).
+- `clock.force-quantum` 8192 makes the Bluetooth sink cut in and out: keep the
+  default (max 2048).
+- ytm-rs keeps its output stream open while paused (rodio opens the device
+  once), so pausing saves nothing; quitting it does.
+
+Where the power goes (same setup, brightness 220, music playing, 24 s
+windows, two pairs each):
+
+| Screen | Battery | Package | PSR entered |
+|---|---|---|---|
+| DPMS off | 5.2-5.3 W | 1.3 W | - |
+| Empty workspace (static) | 9.8-11.4 W | 1.3-2.0 W | 95-100% |
+| Terminal with an animating TUI (omp spinner), 3.6% mean linear level | 13.7-14.4 W | 3.0-3.5 W | 3-6% |
+
+- A constantly redrawing window costs ~3-4.5 W over a static screen even when the
+  screen is nearly black: ~2 W package, the rest the panel and eDP link
+  leaving self-refresh (PSR1 only; no PSR2 selective update or Panel Replay).
+- DPMS under the Lua config:
+  `hyprctl eval 'hl.dispatch(hl.dsp.dpms({ action = "off" }))'`;
+  `hyprctl dispatch dpms off` fails with a Lua syntax error.
+
 ## dGPU on USB-C power (2026-12-06)
 
 On a 100 W USB-C PD charger the dGPU sat in P8 at 180 MHz (~12 W) while
