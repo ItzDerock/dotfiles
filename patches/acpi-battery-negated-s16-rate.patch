@@ -1,0 +1,20 @@
+--- a/drivers/acpi/battery.c	2026-12-07 16:35:30.306793051 -0500
++++ b/drivers/acpi/battery.c	2026-12-07 16:35:35.725989935 -0500
+@@ -636,6 +636,17 @@
+ 	battery->update_time = jiffies;
+ 	kfree(buffer.pointer);
+ 
++	/* The MSI MS-2631 DSDT can also negate the negative 16-bit value as
++	 * a 32-bit integer: -897 mA (0xFC7F) arrives as -64639, whose low
++	 * 16 bits are positive, so the check below misses it.
++	 */
++	if (battery->power_unit == ACPI_BATTERY_POWER_UNIT_MA &&
++		battery->rate_now < 0 && battery->rate_now >= -U16_MAX &&
++		(s16)(-battery->rate_now) < 0) {
++		battery->rate_now = -(s16)(-battery->rate_now);
++		pr_warn_once(FW_BUG "(dis)charge rate negated as 32-bit.\n");
++	}
++
+ 	/* For buggy DSDTs that report negative 16-bit values for either
+ 	 * charging or discharging current and/or report 0 as 65536
+ 	 * due to bad math.

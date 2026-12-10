@@ -1,23 +1,41 @@
 {
   lib,
+  stdenvNoCC,
   appimageTools,
+  buildFHSEnv,
+  brotli,
+  discord,
   fetchurl,
   makeDesktopItem,
   runtimeShell,
 }:
 let
   pname = "sunbird";
-  version = "2026.12.01.1802-1bd40df";
-  src = fetchurl {
-    url = "https://dl.redeem.saarland/desktop/gbd95647/linux-x64.AppImage";
-    hash = "sha256-jEy1dz406NXFEW2OghzMUebBl4Y2cE8hQ2AGNhQrBZw=";
-  };
-  contents = appimageTools.extract { inherit pname version src; };
+  # Sunbird loader release (`loader` in https://assets.sunbird.tools/version.json).
+  version = "2026.12.10.1147-771cf46b9";
   # Upstream publishes this binary at a rolling URL; update its hash and version together.
   loader = fetchurl {
     url = "https://assets.sunbird.tools/plugins/libphoenix-linux-x86_64.so";
-    hash = "sha256-VBqGgV0wqtsYCya44t33shhQSKLrc89yQ4k+AIT1gyg=";
+    hash = "sha256-vwpo/y7fbVGxsEVItaSmar1DZQ8n5QAqVdc65SY+OmU=";
   };
+  # The build Sunbird supports: `distros.linux-x86_64` in https://assets.sunbird.tools/discord.json.
+  phoenix = stdenvNoCC.mkDerivation (finalAttrs: {
+    pname = "discord-phoenix";
+    version = "2.0.100825";
+    src = fetchurl {
+      url = "https://development.dl2.discordapp.net/distro/phoenix/development/linux/x64/${finalAttrs.version}/full.distro";
+      hash = "sha256-DXwvix5nLvluDtKT46Urf/IEvJfuE2pXh/3+V73aVAI=";
+    };
+    nativeBuildInputs = [ brotli ];
+    dontUnpack = true;
+    # Prebuilt binaries run inside the FHS environment; leave them untouched.
+    dontFixup = true;
+    # A brotli-compressed tar with the install tree under `files/`.
+    installPhase = ''
+      mkdir -p "$out"
+      brotli -dc < "$src" | tar -x -C "$out" --strip-components=1 files
+    '';
+  });
   desktop = makeDesktopItem {
     name = "sunbird";
     desktopName = "Sunbird";
@@ -38,17 +56,22 @@ let
     categories = [ "Network" "InstantMessaging" ];
   };
 in
-appimageTools.wrapType2 {
-  inherit pname version src;
+buildFHSEnv {
+  inherit pname version;
 
-  extraPkgs = pkgs: [ pkgs.libva ];
+  # Same library set the AppImage build ran with.
+  inherit (appimageTools.defaultFhsEnvArgs) multiPkgs;
+  targetPkgs = pkgs: appimageTools.defaultFhsEnvArgs.targetPkgs pkgs ++ [ pkgs.libva ];
   # Inject only inside the FHS environment, not into bubblewrap or the host shell.
   profile = ''
     export LD_PRELOAD="${loader}''${LD_PRELOAD:+:$LD_PRELOAD}"
   '';
+  runScript = "${phoenix}/bin/discord-phoenix";
 
+  # Phoenix's distro ships no icon; Discord's own package carries the same logo.
   extraInstallCommands = ''
-    install -Dm644 ${contents}/com.discord.libdiscord.png "$out/share/pixmaps/sunbird.png"
+    mkdir -p "$out/share/pixmaps"
+    ${lib.getExe brotli} -dc < ${discord.src} | tar -xO files/discord.png > "$out/share/pixmaps/sunbird.png"
     mkdir -p "$out/share/applications"
     cp ${desktop}/share/applications/*.desktop ${gateDesktop}/share/applications/*.desktop "$out/share/applications/"
     cat > "$out/bin/sunbird-gate-only" <<EOF
@@ -63,6 +86,7 @@ appimageTools.wrapType2 {
     description = "Discord Phoenix native alpha client with the Sunbird unlocker and plugin runtime";
     homepage = "https://sunbird.tools/";
     license = lib.licenses.unfree;
+    sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
     platforms = [ "x86_64-linux" ];
     mainProgram = "sunbird";
   };

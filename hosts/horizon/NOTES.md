@@ -98,9 +98,9 @@ keeps the panel's fixed mode (1125.275 MHz) and stretches vtotal 1776 -> 3552
 because 120 Hz is inside the 48-240 Hz VRR range. PSR still works at 120 Hz:
 `PSR1 enabled`, `SRDENT` on a static screen.
 
-Applied: GT0 capped at 1200 MHz in power-saver (`igpu-power-saver-cap`,
+Applied: GT0 capped at 1200 MHz in power-saver (`power-profile-apply`,
 `nixos/laptops/msi-stealth-16-ai.nix`); panel at 120 Hz in power-saver
-(`refresh_reconcile()` + `hyprland-refresh` user service,
+(`refresh_reconcile()` + `hyprland-refresh` user path unit,
 `home-manager/overrides/horizon.nix`). Blur stays on: ~0.2 W is not worth the
 readability loss.
 
@@ -167,8 +167,8 @@ the power limit, `nvidia-powerd` or `msi-ec shift_mode`.
   adapter+battery mode. D2 holds 40 W for 30 s with the input up and charging.
 - Applied: `pkgs/msi-dgpu-dnotifier` registers EC query handlers for
   `0xD1`-`0xD5` (they run before the firmware's `_Qxx`). On USB-C PD it
-  replaces worse levels with `usbc_level`, which `dgpu-usbc-level` sets from the
-  power profile: performance and balanced D2, power-saver 0 (firmware). D1 by
+  replaces worse levels with `usbc_level`, which `power-profile-apply` sets
+  from the power profile: performance and balanced D2, power-saver 0 (firmware). D1 by
   hand (`echo 1 > /sys/module/msi_dgpu_dnotifier/parameters/usbc_level`).
   Battery and barrel power always get the EC's own level. Only firmware
   methods are called, so no DSDT override.

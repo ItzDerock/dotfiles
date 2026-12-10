@@ -25,7 +25,7 @@ in
     -- (1776 -> 3552): a fixed mode, not VRR. Windowed YouTube: -2.0 W battery,
     -- -1.3 W package (hosts/horizon/NOTES.md).
     -- Runs at config load and, via `hyprctl eval`, from hyprland-refresh when
-    -- power-profiles-daemon's ActiveProfile changes.
+    -- power-profiles-daemon rewrites its state file (profile change).
     function refresh_reconcile()
       local p = io.popen("${pkgs.systemd}/bin/busctl get-property net.hadess.PowerProfiles "
         .. "/net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile 2>/dev/null")
@@ -37,34 +37,23 @@ in
     refresh_reconcile()
   '';
 
-  systemd.user.services.hyprland-refresh = {
+  # power-profiles-daemon atomically rewrites state.ini on every profile change.
+  systemd.user.paths.hyprland-refresh = {
     Unit = {
       Description = "Panel refresh rate follows the power profile";
       PartOf = [ "graphical-session.target" ];
       After = [ "graphical-session.target" ];
     };
+    Path.PathChanged = "/var/lib/power-profiles-daemon/state.ini";
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
 
+  systemd.user.services.hyprland-refresh = {
+    Unit.Description = "Re-apply the panel refresh rate for the power profile";
+    # "-": Hyprland may not be running (e.g. on a TTY)
     Service = {
-      ExecStart = lib.getExe (pkgs.writeShellApplication {
-        name = "hyprland-refresh";
-        runtimeInputs = [ hyprlandPackage pkgs.glib ];
-        # 'ActiveProfile' with both quotes: ignore ActiveProfileHolds changes
-        text = ''
-          gdbus monitor --system --dest net.hadess.PowerProfiles \
-            --object-path /net/hadess/PowerProfiles |
-            while IFS= read -r line; do
-              case $line in
-                *"'ActiveProfile'"*) hyprctl eval "refresh_reconcile()" || true ;;
-              esac
-            done
-        '';
-      });
-      Restart = "always";
-      RestartSec = 5;
-    };
-
-    Install = {
-      WantedBy = [ "graphical-session.target" ];
+      Type = "oneshot";
+      ExecStart = "-${hyprlandPackage}/bin/hyprctl eval refresh_reconcile()";
     };
   };
 
