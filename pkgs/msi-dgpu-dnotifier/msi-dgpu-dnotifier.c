@@ -12,6 +12,7 @@
  * _Qxx methods. While on USB-C PD and usbc_level is 1-5, a worse level from
  * the EC is replaced by _QD<usbc_level>; otherwise the EC's own _QDx runs.
  * Battery, barrel-charger power and usbc_level=0 keep the firmware behaviour.
+ * The read-only usbc_pd parameter reports PDWM for userspace (1 = USB-C PD).
  */
 #include <linux/acpi.h>
 #include <linux/module.h>
@@ -105,6 +106,17 @@ static const struct kernel_param_ops usbc_level_ops = {
 module_param_cb(usbc_level, &usbc_level_ops, &usbc_level, 0644);
 MODULE_PARM_DESC(usbc_level,
 		 "Worst dGPU D-Notifier level allowed on USB-C PD power (0 = firmware decides, 1 = full .. 5 = lowest); writing re-applies");
+
+static int usbc_pd_get(char *buf, const struct kernel_param *kp)
+{
+	return sysfs_emit(buf, "%d\n", pdwm && on_usbc_pd());
+}
+
+static const struct kernel_param_ops usbc_pd_ops = {
+	.get = usbc_pd_get,
+};
+module_param_cb(usbc_pd, &usbc_pd_ops, NULL, 0444);
+MODULE_PARM_DESC(usbc_pd, "1 while running on USB-C PD power (EC field PDWM)");
 
 static int __init dnotifier_init(void)
 {

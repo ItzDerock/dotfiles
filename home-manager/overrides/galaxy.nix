@@ -1,4 +1,4 @@
-{ ... }:
+{ lib, ... }:
 let
   secrets = import ../../secrets.nix;
 in
@@ -16,6 +16,11 @@ in
   home.sessionVariables = {
     AQ_DRM_DEVICES = "/dev/dri/igpu";
   };
+
+  # Keep Discord's media engine off the offload dGPU (see pkgs/sunbird.nix).
+  nixpkgs.overlays = lib.mkAfter [
+    (_final: prev: { sunbird = prev.sunbird.override { hideNvidiaCodecs = true; }; })
+  ];
 
   # configure winapps
   # rockcfg.winapps = {

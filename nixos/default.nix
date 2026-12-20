@@ -35,6 +35,8 @@
     ./dolphin-extract.nix
     ./workserver.nix
     ./sunshine.nix
+    ./game-thp.nix
+    ./game-cpu-idle.nix
   ];
 
   # TODO: remove me once root ca revokation propogates
@@ -155,6 +157,9 @@
     enable = true;
     remotePlay.openFirewall = true;
   };
+  # Proton (Experimental 11) wineserver uses /dev/ntsync whenever it exists,
+  # unless PROTON_NO_NTSYNC is set; otherwise it falls back to fsync.
+  boot.kernelModules = [ "ntsync" ];
 
   # appimage
   boot.binfmt.registrations.appimage = {

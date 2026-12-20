@@ -5,9 +5,6 @@ let
     patches = (old.patches or [ ]) ++ [ ../../patches/msi-ec-stealth-16-ai.patch ];
   });
   rt1320 = kernelPackages.callPackage ../../pkgs/msi-stealth-audio.nix { };
-  # _BST reports discharge as e.g. -64639 mA for -897 mA (1000 W in btop,
-  # no upower estimates); the in-tree signed-16 quirk misses that encoding.
-  acpiBattery = kernelPackages.callPackage ../../pkgs/acpi-battery-negated-rate.nix { };
 
   # Render GT clock limits; the PCI address is fixed, card numbering is not.
   gtFreq = "/sys/bus/pci/devices/0000:00:02.0/tile0/gt0/freq0";
@@ -17,23 +14,50 @@ let
   # PD charger: D2 holds 40 W steadily; D1 (58.75 W) makes the EC cut the USB-C
   # input every ~5 s once the GPU passes ~44 W, so D1 is set by hand only.
   dgpuLevel = "/sys/module/msi_dgpu_dnotifier/parameters/usbc_level";
+  usbcPd = "/sys/module/msi_dgpu_dnotifier/parameters/usbc_pd";
+
+  # CPU package limits. The DTT adaptive table in firmware (GDDV) asks for
+  # PL1 = PL2 = 80 W on AC in turbo (odvp1 = 4), gated on DTT virtual sensors
+  # (\_UP_.VSE2/4); no thermald target matches. After resume the MMIO domain
+  # reads PL1 25 W, which held the P-cores near 4.1 GHz while gaming. The MSR
+  # domain (200 W) does not bind. The raised limit is barrel-only: on the 100 W
+  # USB-C PD charger the EC already drops the input once the dGPU passes ~44 W.
+  #
+  # thermald drives the same MMIO PL1: at engine init (seconds after its unit
+  # starts, with no readiness signal) it writes the PPCC maximum (200 W from
+  # 00:04.0/power_limits) to PL1, throttles from the measured package power
+  # past TCPU 80 C (IETM.D0 PSVT) and writes 200 W again on release; on exit it
+  # restores the PL1 it found at startup. So in raised mode thermald is stopped
+  # first (its exit restore would undo the write) and kept from starting; CPU
+  # TjMax throttling and the EC fans remain. Everywhere else PL1 stays
+  # thermald's and only PL2 goes back to the firmware's 45 W.
+  # Stopping thermald can leave a per-CPU frequency cap behind (2026-12-17:
+  # CPU0 held at its 400 MHz minimum, the other cores uncapped), so after the
+  # stop every cpufreq policy's scaling_max_freq returns to cpuinfo_max_freq.
+  rapl = "/sys/class/powercap/intel-rapl-mmio:0";
+  thermaldPaused = "/run/thermald-paused";
+  thermald = config.services.thermald.enable;
   dgpuDnotifier = kernelPackages.callPackage ../../pkgs/msi-dgpu-dnotifier { };
 
   # Everything that follows the power profile (system side):
   #   power-saver: iGPU GT capped at 1200 MHz, USB-C dGPU level firmware,
   #                EC shift_mode eco + super_battery on
   #   balanced:    iGPU uncapped, USB-C dGPU D2, shift_mode comfort
-  #   performance: iGPU uncapped, USB-C dGPU D2, shift_mode turbo
+  #   performance: iGPU uncapped, USB-C dGPU D2, shift_mode turbo; on barrel
+  #                power CPU PL1/PL2 75/75 W with thermald stopped
+  #
+  # The profile comes from power-profiles-daemon's state.ini, not D-Bus: at boot
+  # this unit D-Bus-activated the daemon and got a non-performance profile back
+  # before the saved one was restored (the restore does not rewrite state.ini).
   profileApply = pkgs.writeShellApplication {
     name = "power-profile-apply";
     runtimeInputs = [ pkgs.systemd ];
     text = ''
-      profile=$(busctl get-property net.hadess.PowerProfiles /net/hadess/PowerProfiles \
-        net.hadess.PowerProfiles ActiveProfile)
+      profile=$(sed -n 's/^Profile=//p' /var/lib/power-profiles-daemon/state.ini)
       case "$profile" in
-        's "power-saver"')
+        power-saver)
           gt_max=1200 usbc=0 shift_mode=eco super_battery=on ;;
-        's "performance"')
+        performance)
           gt_max=$(cat ${gtFreq}/rp0_freq) usbc=2 shift_mode=turbo super_battery=off ;;
         *)
           gt_max=$(cat ${gtFreq}/rp0_freq) usbc=2 shift_mode=comfort super_battery=off ;;
@@ -42,6 +66,28 @@ let
       echo "$usbc" > ${dgpuLevel}
       echo "$shift_mode" > ${msiEcDir}/shift_mode
       echo "$super_battery" > ${msiEcDir}/super_battery
+      if [ "$profile" = performance ] \
+        && [ "$(cat /sys/class/power_supply/ADP1/online)" = 1 ] \
+        && [ "$(cat ${usbcPd})" = 0 ]; then
+        ${lib.optionalString thermald ''
+          touch ${thermaldPaused}
+          systemctl stop thermald.service
+          for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+            cat "$policy/cpuinfo_max_freq" > "$policy/scaling_max_freq"
+          done
+        ''}
+        echo 75000000 > ${rapl}/constraint_1_power_limit_uw
+        echo 75000000 > ${rapl}/constraint_0_power_limit_uw
+      else
+        echo 45000000 > ${rapl}/constraint_1_power_limit_uw
+        ${lib.optionalString (!thermald) ''
+          echo 25000000 > ${rapl}/constraint_0_power_limit_uw
+        ''}
+        ${lib.optionalString thermald ''
+          rm -f ${thermaldPaused}
+          systemctl start thermald.service
+        ''}
+      fi
     '';
   };
 in
@@ -86,11 +132,18 @@ in
 
   # The normal 1amp topology describes an amplifier bus, not one speaker.
   # No forced topology, Windows-seeded amp state or extracted OEM DSP blobs.
-  boot.extraModulePackages = [ rt1320 msiEc dgpuDnotifier acpiBattery ];
+  boot.extraModulePackages = [ rt1320 msiEc dgpuDnotifier ];
   # Fan curves stay with the firmware; shift_mode and super_battery follow the
   # power profile (power-profile-apply). Unknown EC firmware revisions remain
   # rejected by the driver's allowlist.
   boot.kernelModules = [ "msi-ec" "msi-dgpu-dnotifier" ];
+
+  # BIOS "Native ASPM" hands ASPM to the OS (FADT no longer forbids it) and the
+  # firmware stops programming links itself. powersupersave enables L1 + L1.1 +
+  # L1.2 wherever both ends support it; the dGPU root port has no ASPM, so only
+  # the Ethernet link, the NVMe drives (vmd sets them anyway) and Type-C PCIe
+  # devices are affected.
+  boot.kernelParams = [ "pcie_aspm.policy=powersupersave" ];
 
   # Hybrid/iGPU MUX mode: PRIME IDs must match lspci on the installed machine.
   hardware.nvidia = {
@@ -104,6 +157,11 @@ in
     SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="0000:00:02.0", SYMLINK+="dri/igpu"
     # Let idle PCI devices suspend, including the unused Ethernet controller.
     ACTION=="add|bind", SUBSYSTEM=="pci", TEST=="power/control", ATTR{power/control}="auto"
+    # r8169 disables ASPM L1 (and with it L1.x) unless the chip carries Realtek's
+    # "ASPM safe" flag, which this one lacks; under BIOS-owned ASPM its link ran
+    # L1 + L1.2 without issue. Undo that after probe. PCI-PM substates only
+    # apply while both ports are in D0, so hold the device awake for the writes.
+    ACTION=="bind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10ec", ATTR{device}=="0x8125", ATTR{power/control}="on", ATTR{link/l1_aspm}="1", ATTR{link/l1_1_aspm}="1", ATTR{link/l1_2_aspm}="1", ATTR{link/l1_1_pcipm}="1", ATTR{link/l1_2_pcipm}="1", ATTR{power/control}="auto"
     # Charger swaps don't always raise an EC D-Notifier query; re-apply the cap.
     ACTION=="change", SUBSYSTEM=="power_supply", KERNEL=="ADP1", RUN+="${pkgs.systemd}/bin/systemctl start --no-block power-profile-apply.service"
   '';
@@ -127,6 +185,10 @@ in
       ExecStart = lib.getExe profileApply;
     };
   };
+  # While power-profile-apply holds the raised CPU limit, rebuilds and D-Bus
+  # activation must not start thermald underneath it.
+  systemd.services.thermald.unitConfig.ConditionPathExists =
+    lib.mkIf thermald "!${thermaldPaused}";
   systemd.paths.power-profile-apply = {
     wantedBy = [ "paths.target" ];
     pathConfig.PathChanged = "/var/lib/power-profiles-daemon/state.ini";

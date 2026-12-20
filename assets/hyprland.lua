@@ -42,9 +42,6 @@ hl.config({
 
     -- child windows follow parent wksp
     initial_workspace_tracking = true,
-
-    -- wake a DPMS-off screen (launcher "Screen Off", hypridle) on any key
-    key_press_enables_dpms = true,
   },
   dwindle = {
     smart_split = true,
@@ -114,6 +111,23 @@ hl.on("hyprland.start", function()
   hl.exec_cmd("1password --silent")
   hl.exec_cmd("thunderbird")
   clamshell.reconcile()
+end)
+
+-- Launcher "Screen Off" (hyprctl eval "screen_off()"): DPMS off until the next
+-- key press. Pointer movement doesn't wake it.
+local screen_off_waiting = false
+
+function screen_off()
+  hl.dispatch(hl.dsp.dpms({ action = "disable" }))
+  screen_off_waiting = true
+end
+
+hl.on("input.keyboard.key", function()
+  if not screen_off_waiting then
+    return
+  end
+  screen_off_waiting = false
+  clamshell.wake()
 end)
 
 -- Mouse binds

@@ -4,10 +4,15 @@
   appimageTools,
   buildFHSEnv,
   brotli,
+  coreutils,
   discord,
   fetchurl,
   makeDesktopItem,
   runtimeShell,
+  # Hide CUDA, NVENC and NVDEC from Phoenix on PRIME offload laptops. Its media
+  # engine keeps a CUDA context (and so the dGPU powered) after a call or stream
+  # ends; without these libraries it encodes and decodes through VA-API instead.
+  hideNvidiaCodecs ? false,
 }:
 let
   pname = "sunbird";
@@ -61,11 +66,22 @@ buildFHSEnv {
 
   # Same library set the AppImage build ran with.
   inherit (appimageTools.defaultFhsEnvArgs) multiPkgs;
-  targetPkgs = pkgs: appimageTools.defaultFhsEnvArgs.targetPkgs pkgs ++ [ pkgs.libva ];
+  # gst-libav supplies avdec_aac; without it Phoenix plays AAC videos muted.
+  targetPkgs = pkgs: appimageTools.defaultFhsEnvArgs.targetPkgs pkgs ++ [ pkgs.libva pkgs.gst_all_1.gst-libav ];
   # Inject only inside the FHS environment, not into bubblewrap or the host shell.
   profile = ''
     export LD_PRELOAD="${loader}''${LD_PRELOAD:+:$LD_PRELOAD}"
   '';
+  # bwrap can't mount over a symlink: mask the driver files the sonames resolve to.
+  extraPreBwrapCmds = lib.optionalString hideNvidiaCodecs ''
+    nvidia_masks=()
+    for lib in libcuda.so.1 libnvcuvid.so.1 libnvidia-encode.so.1; do
+      if target=$(${coreutils}/bin/realpath -e "/run/opengl-driver/lib/$lib" 2>/dev/null); then
+        nvidia_masks+=(--ro-bind /dev/null "$target")
+      fi
+    done
+  '';
+  extraBwrapArgs = lib.optionals hideNvidiaCodecs [ ''"''${nvidia_masks[@]}"'' ];
   runScript = "${phoenix}/bin/discord-phoenix";
 
   # Phoenix's distro ships no icon; Discord's own package carries the same logo.

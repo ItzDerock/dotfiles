@@ -1,0 +1,524 @@
+Subject: [PATCH] ntdll: Add an optional data warmer.
+
+Off unless WINE_DATA_WARM=<exe>@<clusters> names the main executable, and
+mutually exclusive with WINE_CODE_WARM. The code warmer's sampler instead
+counts the 64-byte lines of the main thread's loads that missed L3 (precise
+MEM_LOAD_RETIRED.L3_MISS samples, Panther Lake only); lines already warmed
+keep counting their L2 misses, so warming does not make them look cold. The
+two E-cluster threads prefetch the hottest lines on 2 MiB pages (checked with
+PAGEMAP_SCAN), up to 3 MiB each.
+---
+--- a/dlls/ntdll/unix/codewarm.c
++++ b/dlls/ntdll/unix/codewarm.c
+@@ -23,6 +23,10 @@
+  * CPUs share an L2, optionally with an L2 budget in KiB (default 3072), as in
+  * "4-7:2048". WINE_CODE_WARM_BLOCK selects 256 (default), 512 or 1024 bytes.
+  * WINE_CODE_WARM_LOG=1 prints statistics to stderr every 10 s.
++ * WINE_DATA_WARM=<exe>@<clusters> warms data instead. It needs exactly two
++ * disjoint clusters with equal budgets of at most 3072 KiB, as in
++ * WINE_DATA_WARM=deadlock.exe@4-7,8-11. WINE_DATA_WARM_LOG=1 prints the same
++ * statistics. Setting both variables disables both modes.
+  *
+  * A sampler counts which code the main thread fetched from beyond its own L2
+  * (precise FRONTEND_RETIRED.L2_MISS samples through perf_event_open, user mode
+@@ -31,6 +35,12 @@
+  * or RAM. The hints are non-faulting even if the code was unmapped meanwhile.
+  * The threads are plain pthreads with every signal blocked: they never enter
+  * Wine or Windows code.
++ *
++ * In data mode the sampler watches the main thread's loads (precise
++ * MEM_LOAD_RETIRED samples, Panther Lake P-cores only). Lines join on loads
++ * that missed L3, and the warmers prefetch the hottest 64-byte lines that
++ * currently sit on 2 MiB pages. Prefetching scattered lines on 4 KiB pages
++ * costs the E-cores a page walk per line, so those lines are left alone.
+  */
+ 
+ #if 0
+@@ -52,6 +62,8 @@
+ #include <time.h>
+ #include <unistd.h>
+ #ifdef __linux__
++# include <fcntl.h>
++# include <linux/fs.h>
+ # include <linux/perf_event.h>
+ # include <sys/ioctl.h>
+ # include <sys/mman.h>
+@@ -79,6 +91,34 @@
+ #define CW_AGE_S        30                /* halve every count this often */
+ #define CW_LOG_S        10
+ 
++#define DW_PERIOD        241               /* L3-missing loads per sample */
++#define DW_USE_RATIO     2                 /* L2-missing loads are sampled this much less often */
++#define DW_AGE_S         12
++#define DW_HUGE          (2u << 20)
++#define DW_REGION_BITS   14
++#define DW_SLOTS         (1u << DW_REGION_BITS)
++#define DW_MAX_REGIONS   256
++#define DW_MAX_CHECKS    1024              /* page size queries per refresh */
++#define DW_MAX_LINES     ((6u << 20) / CW_LINE)
++
++struct dw_region
++{
++    uint64_t base, hits;
++    uint32_t first;                       /* line table slot + 1, zero ends the chain */
++};
++
++/* Sampler-only scratch space. Workers see only their published address lists. */
++static struct
++{
++    int pagemap, fd;
++    uint64_t use_id;                      /* identifies the L2-miss samples */
++    unsigned int selected;
++    unsigned long missed, kept;           /* samples counted for new lines, for warmed lines */
++    struct dw_region regions[DW_SLOTS], *rank[DW_SLOTS];
++    uint32_t next[CW_TABLE_SIZE];
++    uint64_t lines[DW_MAX_LINES];
++} *dw;
++
+ struct cw_list
+ {
+     size_t n;
+@@ -98,6 +138,7 @@
+ 
+ static struct
+ {
++    BOOL data;
+     int log;
+     unsigned int block_shift;
+     int nwarmers;
+@@ -117,9 +158,9 @@
+ static void cw_msg( const char *fmt, ... ) __attribute__((format(printf, 1, 2)));
+ static void cw_msg( const char *fmt, ... )
+ {
+-    char buf[256];
++    char buf[384];
+     va_list args;
+-    int len = snprintf( buf, sizeof(buf), "codewarm:%d: ", (int)getpid() );
++    int len = snprintf( buf, sizeof(buf), "%swarm:%d: ", cw.data ? "data" : "code", (int)getpid() );
+ 
+     va_start( args, fmt );
+     len += vsnprintf( buf + len, sizeof(buf) - len, fmt, args );
+@@ -221,6 +262,126 @@
+     return (x > y) - (x < y);
+ }
+ 
++/* the published lines, which dw_select sorted */
++static BOOL dw_listed( uint64_t line )
++{
++    size_t lo = 0, hi = cw.hot;
++
++    while (lo < hi)
++    {
++        size_t mid = lo + (hi - lo) / 2;
++
++        if (dw->lines[mid] < line) lo = mid + 1;
++        else hi = mid;
++    }
++    return lo < cw.hot && dw->lines[lo] == line;
++}
++
++/* New lines count loads that missed L3. Warmed lines stop missing L3, so they
++ * count loads that missed L2 instead, sampled DW_USE_RATIO times less often:
++ * otherwise warming would make the hottest lines look cold and drop them. A
++ * line that starts hitting the P-core's own L2 fades out either way. */
++static unsigned int dw_weight( uint64_t id, uint64_t line )
++{
++    BOOL listed = dw_listed( line );
++
++    if (id != dw->use_id)
++    {
++        if (listed) return 0;
++        dw->missed++;
++        return 1;
++    }
++    if (!listed) return 0;
++    dw->kept++;
++    return DW_USE_RATIO;
++}
++
++/* Requesting DATA_PAGE_SIZE on every PEBS record prevents batching. Check
++ * the current mapping instead, once per candidate region at publication.
++ * No page flags are changed and no sampled address is dereferenced. */
++static int dw_is_huge( uint64_t base )
++{
++    struct page_region range;
++    struct pm_scan_arg scan = {0};
++    int ret;
++
++    scan.size = sizeof(scan);
++    scan.start = base;
++    scan.end = base + DW_HUGE;
++    scan.vec = (uintptr_t)&range;
++    scan.vec_len = 1;
++    scan.category_mask = scan.return_mask = PAGE_IS_PRESENT | PAGE_IS_HUGE;
++    ret = ioctl( dw->pagemap, PAGEMAP_SCAN, &scan );
++    if (ret <= 0) return ret;
++    return range.start == base && range.end == scan.end;
++}
++
++static int dw_by_hits( const void *a, const void *b )
++{
++    const struct dw_region *x = *(struct dw_region *const *)a, *y = *(struct dw_region *const *)b;
++    return (x->hits < y->hits) - (x->hits > y->hits);
++}
++
++/* Group the decayed line counts by 2 MiB region. Limit the workers' TLB
++ * footprint first, then select the hottest lines across those regions. */
++static size_t dw_select( size_t capacity )
++{
++    unsigned int bins[256] = {0}, nr = 0, i, j, min;
++    size_t left = capacity, n = 0;
++
++    memset( dw->regions, 0, sizeof(dw->regions) );
++    for (i = 0; i < CW_TABLE_SIZE; i++)
++    {
++        struct dw_region *r;
++        uint64_t base;
++
++        if (!cw.key[i]) continue;
++        base = cw.key[i] & ~(uint64_t)(DW_HUGE - 1);
++        j = ((base / DW_HUGE) * 0x9e3779b97f4a7c15ull) >> (64 - DW_REGION_BITS);
++        while (dw->regions[j].first && dw->regions[j].base != base) j = (j + 1) & (DW_SLOTS - 1);
++        r = &dw->regions[j];
++        if (!r->first)
++        {
++            if (nr >= DW_SLOTS * 3 / 4) continue;
++            r->base = base;
++            dw->rank[nr++] = r;
++        }
++        r->hits += cw.count[i];
++        dw->next[i] = r->first;
++        r->first = i + 1;
++    }
++    qsort( dw->rank, nr, sizeof(*dw->rank), dw_by_hits );
++    dw->selected = 0;
++    for (i = 0; i < nr && i < DW_MAX_CHECKS && dw->selected < DW_MAX_REGIONS; i++)
++    {
++        struct dw_region *r = dw->rank[i];
++
++        if (dw_is_huge( r->base ) != 1) continue;
++        dw->rank[dw->selected++] = r;
++        for (j = r->first; j; j = dw->next[j - 1])
++            bins[cw.count[j - 1] < 255 ? cw.count[j - 1] : 255]++;
++    }
++
++    /* A histogram avoids sorting the full set of sampled lines. Reserve
++     * space for every score above the cutoff before filling ties. */
++    for (min = 255; min && bins[min] <= left; min--) left -= bins[min];
++    for (i = 0; i < dw->selected; i++)
++    {
++        for (j = dw->rank[i]->first; j; j = dw->next[j - 1])
++        {
++            unsigned int score = cw.count[j - 1] < 255 ? cw.count[j - 1] : 255;
++
++            if (score < min || (score == min && !left)) continue;
++            if (score == min) left--;
++            dw->lines[n++] = cw.key[j - 1];
++        }
++    }
++    /* Contiguous slices of the sorted list keep a region's translations
++     * on one cluster instead of interleaving them across both. */
++    qsort( dw->lines, n, sizeof(*dw->lines), cw_by_address );
++    return n;
++}
++
+ /* give each warmer its share of the hottest blocks */
+ static void cw_publish(void)
+ {
+@@ -237,6 +398,22 @@
+         if (!w->buffer && !(w->buffer = malloc( sizeof(*w->buffer) + sizeof(uint64_t) * w->capacity ))) return;
+         capacity += w->capacity;
+     }
++    if (cw.data)
++    {
++        size_t offset = 0;
++
++        cw.hot = dw_select( capacity );
++        for (k = 0; k < cw.nwarmers; k++)
++        {
++            struct cw_list *list = cw.w[k].buffer;
++
++            list->n = (cw.hot - offset) / (cw.nwarmers - k);
++            memcpy( list->block, dw->lines + offset, list->n * sizeof(*dw->lines) );
++            offset += list->n;
++            __atomic_store_n( &cw.w[k].ready, 1, __ATOMIC_RELEASE );
++        }
++        return;
++    }
+     if (!(e = malloc( sizeof(*e) * (cw.used + 1) ))) return;
+     for (i = 0; i < CW_TABLE_SIZE; i++)
+         if (cw.key[i]) e[n++] = (struct cw_entry){ cw.count[i], cw.key[i] };
+@@ -283,8 +460,18 @@
+             {
+             case PERF_RECORD_SAMPLE:
+                 memcpy( &v, rec + sizeof(h), sizeof(v) );
+-                cw_add( v & ~(uint64_t)(CW_BLOCK - 1) );
+                 cw.samples++;
++                if (cw.data)
++                {
++                    uint64_t id = v;
++                    unsigned int n;
++
++                    memcpy( &v, rec + sizeof(h) + sizeof(v), sizeof(v) );
++                    v &= ~(uint64_t)(CW_BLOCK - 1);
++                    for (n = dw_weight( id, v ); n; n--) cw_add( v );
++                    break;
++                }
++                cw_add( v & ~(uint64_t)(CW_BLOCK - 1) );
+                 break;
+             case PERF_RECORD_LOST:
+                 memcpy( &v, rec + sizeof(h) + 8, sizeof(v) );
+@@ -305,8 +492,9 @@
+     double start = cw_now(), last = start, aged = start, logged = start, cpu = 0;
+     unsigned long last_samples = 0;
+ 
+-    pthread_setname_np( pthread_self(), "wine-codewarm" );
++    pthread_setname_np( pthread_self(), cw.data ? "wine-dw-idle" : "wine-codewarm" );
+     ioctl( cw.fd, PERF_EVENT_IOC_ENABLE, 0 );
++    if (cw.data) ioctl( dw->fd, PERF_EVENT_IOC_ENABLE, 0 );
+     for (;;)
+     {
+         double t;
+@@ -320,8 +508,14 @@
+         {
+             cw.period *= 2;
+             ioctl( cw.fd, PERF_EVENT_IOC_PERIOD, &cw.period );
++            if (cw.data)
++            {
++                uint64_t use = DW_USE_RATIO * cw.period;
++
++                ioctl( dw->fd, PERF_EVENT_IOC_PERIOD, &use );
++            }
+         }
+-        if (!last_samples && cw.samples)
++        if (!cw.data && !last_samples && cw.samples)
+         {
+             char name[32];
+ 
+@@ -329,15 +523,23 @@
+             pthread_setname_np( pthread_self(), name );
+         }
+         last_samples = cw.samples;
+-        cw_publish();
+-        if (t - aged >= CW_AGE_S)
++        if (cw.data)
+         {
++            BOOL active = !!cw.hot;
++
++            cw_publish();
++            if (active != !!cw.hot)
++                pthread_setname_np( pthread_self(), cw.hot ? "wine-dw-64" : "wine-dw-idle" );
++        }
++        else cw_publish();
++        if (t - aged >= (cw.data ? DW_AGE_S : CW_AGE_S))
++        {
+             cw_age();
+             aged = t;
+         }
+         if (cw.log && t - logged >= CW_LOG_S)
+         {
+-            char use[64];
++            char use[64], regions[128] = "";
+             double now;
+             int len = 0;
+ 
+@@ -348,10 +550,13 @@
+                 cw.w[k].cpu = now;
+             }
+             now = cw_cpu_time( pthread_self() );
++            if (cw.data)
++                snprintf( regions, sizeof(regions), " in %u huge regions (%lu L3-miss, %lu warmed-line L2-miss samples)",
++                          dw->selected, dw->missed, dw->kept );
+             cw_msg( "%.0f s: %lu samples (period %llu, %lu lost, %lu throttled, %lu dropped), "
+-                    "%zu blocks seen, %zu warmed; CPU: warmers%s, sampler %.1f%%\n", t - start, cw.samples,
+-                    (unsigned long long)cw.period, cw.lost, cw.throttled, cw.dropped, cw.used, cw.hot, use,
+-                    100 * (now - cpu) / (t - logged) );
++                    "%zu blocks seen, %zu warmed%s; CPU: warmers%s, sampler %.1f%%\n", t - start, cw.samples,
++                    (unsigned long long)cw.period, cw.lost, cw.throttled, cw.dropped, cw.used, cw.hot, regions,
++                    use, 100 * (now - cpu) / (t - logged) );
+             cpu = now;
+             logged = t;
+         }
+@@ -366,7 +571,7 @@
+     const unsigned int block_size = CW_BLOCK;
+     struct cw_list *list = NULL;
+ 
+-    pthread_setname_np( pthread_self(), "wine-codewarm" );
++    pthread_setname_np( pthread_self(), cw.data ? "wine-datawarm" : "wine-codewarm" );
+     for (;;)
+     {
+         size_t i, n;
+@@ -442,31 +647,89 @@
+     return TRUE;
+ }
+ 
++static const char *cw_clusters( const char *env )
++{
++    const char *at;
++
++    if (!env || !(at = strchr( env, '@' )) || !cw_is_exe( env, at - env )) return NULL;
++    return at + 1;
++}
++
+ static int cw_pmu_type(void)
+ {
+-    FILE *f = fopen( "/sys/bus/event_source/devices/cpu_core/type", "r" );
+-    int type = PERF_TYPE_RAW;
++    FILE *f;
++    int type = cw.data ? -1 : PERF_TYPE_RAW;
+ 
++    if (cw.data)
++    {
++        char name[64];
++        int ok;
++
++        if (!(f = fopen( "/sys/bus/event_source/devices/cpu_core/caps/pmu_name", "r" ))) return -1;
++        ok = fscanf( f, "%63s", name ) == 1 && !strcmp( name, "pantherlake_hybrid" );
++        fclose( f );
++        if (!ok) return -1;
++    }
++    f = fopen( "/sys/bus/event_source/devices/cpu_core/type", "r" );
+     if (f)
+     {
+-        if (fscanf( f, "%d", &type ) != 1) type = PERF_TYPE_RAW;
++        if (fscanf( f, "%d", &type ) != 1) type = cw.data ? -1 : PERF_TYPE_RAW;
+         fclose( f );
+     }
+     return type;
+ }
+ 
++/* The L2-miss event shares the L3-miss event's ring; samples carry their ID. */
++static int dw_init( struct perf_event_attr *attr, pid_t tid )
++{
++    const char *what = NULL;
++
++    if (!(dw = calloc( 1, sizeof(*dw) )))
++    {
++        cw_msg( "out of memory\n" );
++        return -1;
++    }
++    dw->fd = -1;
++    attr->config = 0x10d1;                /* MEM_LOAD_RETIRED.L2_MISS */
++    attr->sample_period = DW_USE_RATIO * cw.period;
++    if ((dw->pagemap = open( "/proc/self/pagemap", O_RDONLY | O_CLOEXEC )) < 0 ||
++        dw_is_huge( (uintptr_t)&cw & ~(uint64_t)(DW_HUGE - 1) ) < 0)
++        what = "PAGEMAP_SCAN";
++    else if ((dw->fd = syscall( SYS_perf_event_open, attr, tid, -1, -1, PERF_FLAG_FD_CLOEXEC )) < 0)
++        what = "perf_event_open";
++    else if (ioctl( dw->fd, PERF_EVENT_IOC_SET_OUTPUT, cw.fd ) || ioctl( dw->fd, PERF_EVENT_IOC_ID, &dw->use_id ))
++        what = "perf_event ioctl";
++    if (!what) return 0;
++    cw_msg( "%s: %s\n", what, strerror( errno ) );
++    if (dw->fd >= 0) close( dw->fd );
++    if (dw->pagemap >= 0) close( dw->pagemap );
++    free( dw );
++    dw = NULL;
++    return -1;
++}
++
+ /* called on the main thread before it runs any Windows code */
+ void codewarm_init(void)
+ {
+-    const char *env = getenv( "WINE_CODE_WARM" ), *at, *log, *block;
++    const char *code = cw_clusters( getenv( "WINE_CODE_WARM" ) );
++    const char *data = cw_clusters( getenv( "WINE_DATA_WARM" ) );
++    const char *log, *block;
+     struct perf_event_attr attr;
+     pthread_attr_t pattr;
+     sigset_t all, old;
+-    int k, n;
++    pid_t tid;
++    int k, n, pmu, failed;
+ 
+-    if (!env || !(at = strchr( env, '@' )) || !cw_is_exe( env, at - env )) return;
++    if (!code && !data) return;
++    if (code && data)
++    {
++        cw_msg( "choose only one of WINE_CODE_WARM and WINE_DATA_WARM\n" );
++        return;
++    }
++    cw.data = !!data;
+     block = getenv( "WINE_CODE_WARM_BLOCK" );
+-    if (!block || !strcmp( block, "256" )) cw.block_shift = 8;
++    if (data) cw.block_shift = 6;
++    else if (!block || !strcmp( block, "256" )) cw.block_shift = 8;
+     else if (!strcmp( block, "512" )) cw.block_shift = 9;
+     else if (!strcmp( block, "1024" )) cw.block_shift = 10;
+     else
+@@ -474,26 +737,44 @@
+         cw_msg( "bad WINE_CODE_WARM_BLOCK, expected 256, 512 or 1024\n" );
+         return;
+     }
+-    log = getenv( "WINE_CODE_WARM_LOG" );
++    log = getenv( data ? "WINE_DATA_WARM_LOG" : "WINE_CODE_WARM_LOG" );
+     cw.log = log && *log && *log != '0';
+-    if (cw_parse( at + 1 ))
++    if (cw_parse( data ? data : code ))
+     {
+-        cw_msg( "bad cluster list \"%s\", expected e.g. \"4-7,8-11\"\n", at + 1 );
++        cw_msg( "bad cluster list \"%s\", expected e.g. \"4-7,8-11\"\n", data ? data : code );
+         return;
+     }
+ 
++    if (data)
++    {
++        cpu_set_t overlap;
++
++        CPU_AND( &overlap, &cw.w[0].cpus, &cw.w[1].cpus );
++        if (cw.nwarmers != 2 || CPU_COUNT( &overlap ) || cw.w[0].capacity != cw.w[1].capacity ||
++            cw.w[0].capacity > DW_MAX_LINES / 2)
++        {
++            cw_msg( "data warming requires two disjoint clusters with equal budgets up to 3072 KiB each\n" );
++            return;
++        }
++    }
++    if ((pmu = cw_pmu_type()) < 0)
++    {
++        cw_msg( "Panther Lake P-core PMU unavailable\n" );
++        return;
++    }
+     memset( &attr, 0, sizeof(attr) );
+     attr.size = sizeof(attr);
+-    attr.type = cw_pmu_type();
+-    attr.config = 0x03c6;                 /* FRONTEND_RETIRED */
+-    attr.config1 = 0x13;                  /* ... L2_MISS */
+-    attr.sample_period = cw.period = CW_PERIOD;
+-    attr.sample_type = PERF_SAMPLE_IP;
++    attr.type = pmu;
++    attr.config = data ? 0x20d1 : 0x03c6; /* MEM_LOAD_RETIRED.L3_MISS or FRONTEND_RETIRED */
++    attr.config1 = data ? 0 : 0x13;       /* FRONTEND_RETIRED.L2_MISS */
++    attr.sample_period = cw.period = data ? DW_PERIOD : CW_PERIOD;
++    attr.sample_type = data ? PERF_SAMPLE_IDENTIFIER | PERF_SAMPLE_ADDR : PERF_SAMPLE_IP;
+     attr.precise_ip = 2;
+     attr.exclude_kernel = 1;
+     attr.exclude_hv = 1;
+     attr.disabled = 1;
+-    cw.fd = syscall( SYS_perf_event_open, &attr, (pid_t)syscall( SYS_gettid ), -1, -1, PERF_FLAG_FD_CLOEXEC );
++    tid = syscall( SYS_gettid );
++    cw.fd = syscall( SYS_perf_event_open, &attr, tid, -1, -1, PERF_FLAG_FD_CLOEXEC );
+     if (cw.fd < 0)
+     {
+         cw_msg( "perf_event_open: %s\n", strerror( errno ) );
+@@ -503,9 +784,11 @@
+     cw.ring = mmap( NULL, (1 + CW_RING_PAGES) * cw.page, PROT_READ | PROT_WRITE, MAP_SHARED, cw.fd, 0 );
+     cw.key = calloc( CW_TABLE_SIZE, sizeof(*cw.key) );
+     cw.count = calloc( CW_TABLE_SIZE, sizeof(*cw.count) );
+-    if (cw.ring == MAP_FAILED || !cw.key || !cw.count)
++    failed = cw.ring == MAP_FAILED || !cw.key || !cw.count;
++    if (failed) cw_msg( "out of memory\n" );
++    else if (data) failed = dw_init( &attr, tid );
++    if (failed)
+     {
+-        cw_msg( "out of memory\n" );
+         if (cw.ring != MAP_FAILED) munmap( cw.ring, (1 + CW_RING_PAGES) * cw.page );
+         free( cw.key );
+         free( cw.count );
+@@ -535,7 +818,7 @@
+         pthread_attr_setstacksize( &pattr, 256 * 1024 );
+         pthread_attr_setaffinity_np( &pattr, sizeof(cw.w[0].cpus), &cw.w[0].cpus );
+         if (pthread_create( &sampler, &pattr, cw_sample, NULL )) cw_msg( "cannot start the sampler\n" );
+-        else if (cw.log) cw_msg( "warming %d cluster(s), %u-byte blocks for thread %d\n", n, CW_BLOCK, (int)syscall( SYS_gettid ) );
++        else if (cw.log) cw_msg( "warming %d cluster(s), %u-byte blocks for thread %d\n", n, CW_BLOCK, (int)tid );
+         pthread_attr_destroy( &pattr );
+     }
+     pthread_sigmask( SIG_SETMASK, &old, NULL );

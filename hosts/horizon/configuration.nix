@@ -52,6 +52,11 @@ in
   services.tailscale.enable = true;
   services.flatpak.enable = true;
   programs.fuse.enable = true;
+  # GE-Proton-Deadlock-Lab is experimental; see deadlock.md.
+  programs.steam.extraCompatPackages = [
+    pkgs.proton-ge-deadlock
+    pkgs.proton-ge-deadlock-lab
+  ];
   wm.hyprland = {
     enable = true;
     debug.enable = false;
@@ -79,6 +84,18 @@ in
       netid = secrets.duke-netid;
     };
     hardware.sharge.enable = true;
+    # Game heap into huge pages while GameMode is active; collapse work on the
+    # E-cores (4-11), off the P-cores (0-3) the game is pinned to.
+    gaming.thpCollapse = {
+      enable = true;
+      hotFirst = true;
+      cpus = "4-11";
+    };
+    # Only POLL/C1 on the P-cores while GameMode is active (+6.8% fps in Deadlock).
+    gaming.cpuIdleLimit = {
+      enable = true;
+      cpus = [ 0 1 2 3 ];
+    };
   };
 
   # Use platform-managed limits, not galaxy's measured Samsung/i915 power caps.

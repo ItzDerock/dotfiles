@@ -73,10 +73,20 @@ local function other_monitor_enabled()
   return false
 end
 
+-- After a DPMS cycle the hardware cursor stays invisible until its image
+-- changes; re-setting the theme re-uploads it.
+local function refresh_cursor()
+  local theme, size = os.getenv("HYPRCURSOR_THEME"), os.getenv("HYPRCURSOR_SIZE")
+  if theme and size then
+    hl.exec_cmd("hyprctl setcursor " .. theme .. " " .. size)
+  end
+end
+
 if lid_path == nil then
   function M.reconcile() end
   function M.wake()
     hl.dispatch(hl.dsp.dpms({ action = "on" }))
+    refresh_cursor()
   end
 else
   function M.reconcile()
@@ -102,6 +112,7 @@ else
     end
     last = nil
     M.reconcile()
+    refresh_cursor()
   end
 
   hl.bind("switch:on:Lid Switch", M.reconcile, { locked = true })

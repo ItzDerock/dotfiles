@@ -44,6 +44,13 @@ let
     # Structured attributes do not automatically export the VCS version fallback.
     preBuild = (old.preBuild or "") + "\nexport SETUPTOOLS_SCM_PRETEND_VERSION\n";
   });
+  # QtMultimedia's FFmpeg backend opens a context for every hw device type the
+  # first time it loads. The VDPAU probe calls XOpenDisplay: when Xwayland is
+  # gone but Hyprland still holds the :0 socket, that connect() never returns,
+  # the shell deadlocks and the bar/background never draw. On PRIME-offload
+  # laptops the default probes also wake the dGPU. VAAPI goes through the DRM
+  # render node and needs neither; CUDA only where NVIDIA drives the display.
+  qtFfmpegHwTypes = if osConfig.rockcfg.nvidia.enable && osConfig.rockcfg.nvidia.primary then "cuda" else "vaapi";
   hyprcapture = inputs.hyprcapture.packages.${pkgs.stdenv.hostPlatform.system}.hyprcapture.override {
     hyprland = hyprlandPackage;
     hyprlandPlugins = pkgs.hyprlandPlugins.override {
@@ -224,6 +231,10 @@ in
 
     Service = {
       ExecStart = "${caelestia}/bin/caelestia-shell";
+      Environment = [
+        "QT_FFMPEG_DECODING_HW_DEVICE_TYPES=${qtFfmpegHwTypes}"
+        "QT_FFMPEG_ENCODING_HW_DEVICE_TYPES=${qtFfmpegHwTypes}"
+      ];
       Restart = "on-failure";
     };
 

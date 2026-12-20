@@ -169,11 +169,11 @@ in
             name = "Screen Off";
             icon = "desktop_access_disabled";
             description = "Turn off the display; any key turns it back on.";
-            # delay so the launcher closes first; key-press wake: misc.key_press_enables_dpms
+            # delay so the launcher closes first; screen_off() is in assets/hyprland.lua
             command = [
               "bash"
               "-c"
-              "sleep 0.5; hyprctl eval \"hl.dispatch(hl.dsp.dpms({ action = 'disable' }))\""
+              "sleep 0.5; hyprctl eval 'screen_off()'"
             ];
             enabled = true;
             dangerous = false;

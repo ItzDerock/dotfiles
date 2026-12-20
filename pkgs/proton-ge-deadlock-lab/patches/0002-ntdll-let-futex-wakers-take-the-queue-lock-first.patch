@@ -1,0 +1,172 @@
+Subject: [PATCH 2/3] ntdll: Let futex wakers take the queue lock first, and yield to a preempted holder.
+
+Port of WineHQ MR 10829 (Marc-Aurel Zent, "Futex optimizations") onto BP602's
+padded, counted futex queues: release the queue spinlock with a release store
+instead of a locked exchange, and let waiters leave a contended lock to the
+wakers (RtlWakeAddressSingle/All, so also the condition variables), which hand
+the lock and the CPU over to threads that already wait.
+
+After 64 pauses a spinner gives up its time slice instead: the lock only covers
+a few list operations, so a holder that keeps it longer was most likely
+preempted, which happens with the game pinned to four cores.
+---
+diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
+--- a/dlls/ntdll/sync.c
++++ b/dlls/ntdll/sync.c
+@@ -887,10 +887,11 @@
+ 
+ struct futex_queue
+ {
++    struct list queue;
+     LONG lock;
+     LONG waiters;      /* entries in queue; written under lock, read without it by the wakers */
+-    struct list queue;
+-    char pad[64 - 2 * sizeof(LONG) - sizeof(struct list)];
++    LONG wakers;       /* wakers spinning on or holding the lock, see spin_lock_waiter() */
++    char pad[64 - 3 * sizeof(LONG) - sizeof(struct list)];
+ };
+ C_ASSERT( sizeof(struct futex_queue) == 64 );
+ 
+@@ -905,17 +906,53 @@
+     return &futex_queues[val >> (64 - 10)];
+ }
+ 
+-static void spin_lock( LONG *lock )
+-{
+-    while (InterlockedCompareExchange( lock, -1, 0 ))
+-    {
+-        do YieldProcessor(); while (ReadNoFence( lock ));
+-    }
+-}
+-
+-static void spin_unlock( LONG *lock )
+-{
+-    InterlockedExchange( lock, 0 );
++/* The lock only covers a few list operations. Still finding it taken after a
++ * short spin means that its holder was most likely preempted, so give up the
++ * time slice instead of spinning through it. */
++static void spin_backoff( unsigned int *spins )
++{
++    if (*spins < 64)
++    {
++        ++*spins;
++        YieldProcessor();
++    }
++    else NtYieldExecution();
++}
++
++/* Waiters let wakers take a contended lock first: a waker releases threads
++ * that already wait, while a waiter only adds itself to the queue. */
++static void spin_lock_waiter( struct futex_queue *queue )
++{
++    unsigned int spins = 0;
++
++    while (InterlockedCompareExchange( &queue->lock, -1, 0 ))
++    {
++        do spin_backoff( &spins );
++        while (ReadNoFence( &queue->lock ) || ReadNoFence( &queue->wakers ));
++    }
++}
++
++static void spin_unlock_waiter( struct futex_queue *queue )
++{
++    WriteRelease( &queue->lock, 0 );
++}
++
++static void spin_lock_waker( struct futex_queue *queue )
++{
++    unsigned int spins = 0;
++
++    InterlockedIncrement( &queue->wakers );
++    while (InterlockedCompareExchange( &queue->lock, -1, 0 ))
++    {
++        do spin_backoff( &spins );
++        while (ReadNoFence( &queue->lock ));
++    }
++}
++
++static void spin_unlock_waker( struct futex_queue *queue )
++{
++    InterlockedDecrement( &queue->wakers );
++    WriteRelease( &queue->lock, 0 );
+ }
+ 
+ /* Lockless check used by the wake functions. The caller changed the value at
+@@ -965,7 +1002,7 @@
+     entry.addr = addr;
+     entry.tid = GetCurrentThreadId();
+ 
+-    spin_lock( &queue->lock );
++    spin_lock_waiter( queue );
+ 
+     /* Announce ourselves before comparing, see futex_queue_empty(). */
+     InterlockedIncrement( &queue->waiters );
+@@ -975,7 +1012,7 @@
+     if (!compare_addr( addr, cmp, size ))
+     {
+         queue->waiters--;
+-        spin_unlock( &queue->lock );
++        spin_unlock_waiter( queue );
+         return STATUS_SUCCESS;
+     }
+ 
+@@ -983,20 +1020,20 @@
+         list_init( &queue->queue );
+     list_add_tail( &queue->queue, &entry.entry );
+ 
+-    spin_unlock( &queue->lock );
++    spin_unlock_waiter( queue );
+ 
+     ret = NtWaitForAlertByThreadId( NULL, timeout );
+ 
+     /* We may have already been removed by a call to RtlWakeAddressSingle() or RtlWakeAddressAll(). */
+     if (ReadPointerAcquire( (void * volatile *)&entry.addr ))
+     {
+-        spin_lock( &queue->lock );
++        spin_lock_waiter( queue );
+         if ((queued = !!entry.addr))
+         {
+             list_remove( &entry.entry );
+             queue->waiters--;
+         }
+-        spin_unlock( &queue->lock );
++        spin_unlock_waiter( queue );
+     }
+ 
+     /* A waker took us off the queue and alerts us after releasing the lock. If our wait timed out first, take
+@@ -1025,7 +1062,7 @@
+     if (!addr) return;
+     if (futex_queue_empty( queue )) return;
+ 
+-    spin_lock( &queue->lock );
++    spin_lock_waker( queue );
+ 
+     if (!queue->queue.next)
+         list_init(&queue->queue);
+@@ -1049,7 +1086,7 @@
+ 
+     /* Try not to make a system call while holding a spinlock. A waiter whose wait times out before the alert
+      * arrives takes it in RtlWaitOnAddress(). */
+-    spin_unlock( &queue->lock );
++    spin_unlock_waker( queue );
+     if (count)
+         NtAlertMultipleThreadByThreadId( tids, count, NULL, NULL );
+ }
+@@ -1068,7 +1105,7 @@
+     if (!addr) return;
+     if (futex_queue_empty( queue )) return;
+ 
+-    spin_lock( &queue->lock );
++    spin_lock_waker( queue );
+ 
+     if (!queue->queue.next)
+         list_init(&queue->queue);
+@@ -1091,7 +1128,7 @@
+         }
+     }
+ 
+-    spin_unlock( &queue->lock );
++    spin_unlock_waker( queue );
+ 
+     if (tid) NtAlertThreadByThreadId( (HANDLE)(DWORD_PTR)tid );
+ }

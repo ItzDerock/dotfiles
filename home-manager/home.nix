@@ -52,6 +52,26 @@ let
     export PATH=${lib.makeBinPath [ remove-background ]}:$PATH
     ${builtins.readFile ../assets/scripts/quick-rmbg.sh}
   '';
+  deadlock-pak-filter = pkgs.writers.writePython3Bin "deadlock-pak-filter" {
+    flakeIgnore = [ "E501" ];
+  } (builtins.readFile ../assets/scripts/deadlock-pak-filter.py);
+  deadlock-cpu-tune = pkgs.writeShellScriptBin "deadlock-cpu-tune" ''
+    # As a launch wrapper, it runs the game with Steam's PATH.
+    DEADLOCK_CPU_TUNE_GAME_PATH=$PATH
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.gawk
+        pkgs.coreutils
+        pkgs.diffutils
+        pkgs.libnotify
+        pkgs.procps
+        pkgs.vpkedit
+        deadlock-pak-filter
+      ]
+    }:$PATH
+    COMPLOCK_DIR=${pkgs.complock-paks}
+    ${builtins.readFile ../assets/scripts/deadlock-cpu-tune.sh}
+  '';
 in
 {
   imports = [
@@ -143,7 +163,7 @@ in
       thunderbird # need >145 for Exchange
 
       # gaymin
-      steam
+      # Plain steam here would shadow the NixOS launcher and its extraCompatPackages.
       mangohud
       wineWow64Packages.staging
       winetricks
@@ -171,6 +191,7 @@ in
       # my scripts
       quick-record-script
       quick-rmbg
+      deadlock-cpu-tune # re-run after Deadlock updates
       remove-background
 
       # productivity
