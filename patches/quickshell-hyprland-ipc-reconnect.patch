@@ -1,0 +1,208 @@
+Upstream: https://github.com/quickshell-mirror/quickshell/pull/1560 (changelog hunk dropped)
+
+From 20aeb088e9d55be24148310234b93ae1e854a130 Mon Sep 17 00:00:00 2001
+From: Kivan <26764607+vaknin@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 16:58:05 +0200
+Subject: [PATCH] hyprland/ipc: reconnect event socket after it is closed
+
+Hyprland can close the event socket of a live session, after which no
+event arrived again and all Hyprland state stayed frozen. Reconnect with
+backoff and refresh monitors, workspaces, toplevels and the active
+toplevel once connected, as events sent in between are lost.
+
+Toplevel refreshes now also drop toplevels missing from j/clients and
+move toplevels between workspace lists.
+---
+diff --git a/src/wayland/hyprland/ipc/connection.cpp b/src/wayland/hyprland/ipc/connection.cpp
+index c2884266d..1ef00cc02 100644
+--- a/src/wayland/hyprland/ipc/connection.cpp
++++ b/src/wayland/hyprland/ipc/connection.cpp
+@@ -17,6 +17,7 @@
+ #include <qproperty.h>
+ #include <qqml.h>
+ #include <qtenvironmentvariables.h>
++#include <qtimer.h>
+ #include <qtmetamacros.h>
+ #include <qtypes.h>
+ #include <qvariant.h>
+@@ -80,12 +81,15 @@ HyprlandIpc::HyprlandIpc() {
+ 	QObject::connect(&this->eventSocket, &QLocalSocket::errorOccurred, this, &HyprlandIpc::eventSocketError);
+ 	QObject::connect(&this->eventSocket, &QLocalSocket::stateChanged, this, &HyprlandIpc::eventSocketStateChanged);
+ 	QObject::connect(&this->eventSocket, &QLocalSocket::readyRead, this, &HyprlandIpc::eventSocketReady);
++	QObject::connect(&this->reconnectTimer, &QTimer::timeout, this, &HyprlandIpc::reconnectEventSocket);
+ 
+ 	auto *instance = HyprlandToplevelMappingManager::instance();
+ 	QObject::connect(instance, &HyprlandToplevelMappingManager::toplevelAddressed, this, &HyprlandIpc::toplevelAddressed);
+ 
+ 	// clang-format on
+ 
++	this->reconnectTimer.setSingleShot(true);
++
+ 	this->makeRequest("j/status", [&, this](bool success, QByteArray resp) {
+ 		if (success) {
+ 			this->bUsingLua = [&]() {
+@@ -109,7 +113,9 @@ QString HyprlandIpc::requestSocketPath() const { return this->mRequestSocketPath
+ QString HyprlandIpc::eventSocketPath() const { return this->mEventSocketPath; }
+ 
+ void HyprlandIpc::eventSocketError(QLocalSocket::LocalSocketError error) const {
+-	if (!this->valid) {
++	if (this->reconnecting) {
++		qCDebug(logHyprlandIpc) << "Unable to reconnect to hyprland event socket:" << error;
++	} else if (!this->valid) {
+ 		qWarning() << "Unable to connect to hyprland event socket:" << error;
+ 	} else {
+ 		qWarning() << "Hyprland event socket error:" << error;
+@@ -120,14 +126,41 @@ void HyprlandIpc::eventSocketStateChanged(QLocalSocket::LocalSocketState state)
+ 	if (state == QLocalSocket::ConnectedState) {
+ 		this->eventReader.setDevice(&this->eventSocket);
+ 		qCInfo(logHyprlandIpc) << "Hyprland event socket connected.";
++
++		if (this->reconnecting) {
++			this->reconnecting = false;
++			this->reconnectDelay = 0;
++
++			// Events sent while disconnected are lost, so anything they may have changed has to be
++			// queried again. Requesting after the socket is connected ensures no later event is missed.
++			this->refreshMonitors(true);
++			this->refreshWorkspaces(true);
++			this->refreshToplevels();
++			this->refreshActiveToplevel();
++		}
++
+ 		emit this->connected();
+-	} else if (state == QLocalSocket::UnconnectedState && this->valid) {
++	} else if (this->valid) {
++		// A socket closed by hyprland passes through ClosingState before becoming unconnected.
+ 		qCWarning(logHyprlandIpc) << "Hyprland event socket disconnected.";
++		this->reconnecting = true;
++	}
++
++	if (state == QLocalSocket::UnconnectedState && this->reconnecting) {
++		// Retry quickly as the drop is usually transient, but back off if hyprland is gone.
++		this->reconnectDelay = std::clamp(this->reconnectDelay * 2, 100, 5000);
++		qCInfo(logHyprlandIpc) << "Reconnecting to hyprland event socket in" << this->reconnectDelay
++		                       << "ms.";
++		this->reconnectTimer.start(this->reconnectDelay);
+ 	}
+ 
+ 	this->valid = state == QLocalSocket::ConnectedState;
+ }
+ 
++void HyprlandIpc::reconnectEventSocket() {
++	this->eventSocket.connectToServer(this->mEventSocketPath, QLocalSocket::ReadOnly);
++}
++
+ void HyprlandIpc::eventSocketReady() {
+ 	while (true) {
+ 		this->eventReader.startTransaction();
+@@ -750,7 +783,14 @@ void HyprlandIpc::refreshToplevels() {
+ 	if (this->requestingToplevels) return;
+ 	this->requestingToplevels = true;
+ 
+-	this->makeRequest("j/clients", [this](bool success, const QByteArray& resp) {
++	// Only toplevels known before the request can be checked for removal, as the response
++	// may be older than toplevels created by events received while it was pending.
++	auto knownAddresses = QVector<quint64>();
++	for (auto* toplevel: this->mToplevels.valueList()) {
++		knownAddresses.push_back(toplevel->address());
++	}
++
++	this->makeRequest("j/clients", [this, knownAddresses](bool success, const QByteArray& resp) {
+ 		this->requestingToplevels = false;
+ 		if (!success) return;
+ 
+@@ -758,6 +798,7 @@ void HyprlandIpc::refreshToplevels() {
+ 		auto json = QJsonDocument::fromJson(resp).array();
+ 
+ 		const auto& mList = this->mToplevels.valueList();
++		auto addresses = QVector<quint64>();
+ 
+ 		for (auto entry: json) {
+ 			auto object = entry.toObject().toVariantMap();
+@@ -777,6 +818,7 @@ void HyprlandIpc::refreshToplevels() {
+ 			auto exists = toplevel != nullptr;
+ 
+ 			if (!exists) toplevel = new HyprlandToplevel(this);
++			auto* oldWorkspace = toplevel->bindableWorkspace().value();
+ 			toplevel->updateFromObject(object);
+ 
+ 			if (!exists) {
+@@ -785,8 +827,42 @@ void HyprlandIpc::refreshToplevels() {
+ 			}
+ 
+ 			auto* workspace = toplevel->bindableWorkspace().value();
++			if (oldWorkspace && oldWorkspace != workspace) oldWorkspace->removeToplevel(toplevel);
+ 			if (workspace) workspace->insertToplevel(toplevel);
++
++			addresses.push_back(address);
+ 		}
++
++		auto removedToplevels = QVector<HyprlandToplevel*>();
++
++		for (auto* toplevel: mList) {
++			if (knownAddresses.contains(toplevel->address()) && !addresses.contains(toplevel->address()))
++			{
++				removedToplevels.push_back(toplevel);
++			}
++		}
++
++		for (auto* toplevel: removedToplevels) {
++			qCDebug(logHyprlandIpc) << "Toplevel with address" << toplevel->address()
++			                        << "no longer exists, removing";
++
++			if (toplevel == this->bActiveToplevel.value()) this->bActiveToplevel = nullptr;
++			this->mToplevels.removeObject(toplevel);
++			delete toplevel;
++		}
++	});
++}
++
++void HyprlandIpc::refreshActiveToplevel() {
++	this->makeRequest("j/activewindow", [this](bool success, const QByteArray& resp) {
++		if (!success) return;
++
++		auto object = QJsonDocument::fromJson(resp).object();
++		auto ok = false;
++		auto address = object.value("address").toString().toULongLong(&ok, 16);
++
++		// The response is empty when no window is focused.
++		this->bActiveToplevel = ok ? this->findToplevelByAddress(address, true) : nullptr;
+ 	});
+ }
+ 
+diff --git a/src/wayland/hyprland/ipc/connection.hpp b/src/wayland/hyprland/ipc/connection.hpp
+index 17959c1a5..fa0400444 100644
+--- a/src/wayland/hyprland/ipc/connection.hpp
++++ b/src/wayland/hyprland/ipc/connection.hpp
+@@ -9,6 +9,7 @@
+ #include <qobject.h>
+ #include <qproperty.h>
+ #include <qqmlintegration.h>
++#include <qtimer.h>
+ #include <qtmetamacros.h>
+ #include <qtypes.h>
+ 
+@@ -123,6 +124,7 @@ private slots:
+ 	void eventSocketError(QLocalSocket::LocalSocketError error) const;
+ 	void eventSocketStateChanged(QLocalSocket::LocalSocketState state);
+ 	void eventSocketReady();
++	void reconnectEventSocket();
+ 
+ 	void toplevelAddressed(qs::wayland::toplevel::wlr::ToplevelHandle* handle, quint64 address);
+ 
+@@ -132,11 +134,15 @@ private slots:
+ 	explicit HyprlandIpc();
+ 
+ 	void onEvent(HyprlandIpcEvent* event);
++	void refreshActiveToplevel();
+ 
+ 	static bool compareWorkspaces(HyprlandWorkspace* a, HyprlandWorkspace* b);
+ 
+ 	QLocalSocket eventSocket;
+ 	StreamReader eventReader;
++	QTimer reconnectTimer;
++	qint32 reconnectDelay = 0;
++	bool reconnecting = false;
+ 	QString mRequestSocketPath;
+ 	QString mEventSocketPath;
+ 	bool valid = false;

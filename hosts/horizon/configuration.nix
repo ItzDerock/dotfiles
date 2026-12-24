@@ -85,7 +85,9 @@ in
     };
     hardware.sharge.enable = true;
     # Game heap into huge pages while GameMode is active; collapse work on the
-    # E-cores (4-11), off the P-cores (0-3) the game is pinned to.
+    # E-cores (4-11), off the P-cores (0-3) the game is pinned to. Compaction at
+    # launch runs first, for this and for games the collapser doesn't target.
+    gaming.compactOnStart.enable = true;
     gaming.thpCollapse = {
       enable = true;
       hotFirst = true;
@@ -103,6 +105,10 @@ in
   services.thermald.enable = true;
   services.power-profiles-daemon.enable = true;
   systemd.services.docker.wantedBy = lib.mkForce [ ];
+  # The lid switch ignores sleep inhibitors, and DPMS-off makes logind treat a
+  # closed-lid external-monitor setup as undocked, suspending mid-task. On AC
+  # leave suspend to hypridle, which respects them; on battery the lid suspends.
+  services.logind.settings.Login.HandleLidSwitchExternalPower = "ignore";
 
   # Goodix 27c6:6090 (goodixmoc, match-on-chip). greetd stays password-only so
   # pam_gnome_keyring receives the password that unlocks the keyring; greetd's
@@ -147,7 +153,34 @@ in
     "net.ipv4.tcp_mtu_probing" = 1;
     "kernel.sysrq" = 438;
     "kernel.panic" = 60;
+    # Not zram's usual 180: reclaim with free RAM (huge-page allocations) once
+    # swapped out 3.5 GiB of Deadlock's heap; 100 weighs anon and file equally.
+    "vm.swappiness" = 100;
+    "vm.page-cluster" = 0;
   };
+
+  # Desktop freezes during builds were memory thrashing, not CPU scheduling:
+  # max-jobs=16 x cores=0 (all 16) ran up to 256 compilers in 30 GiB, which
+  # pushed zen/Hyprland pages into dm-crypt swap and stalled input for seconds.
+  nix.settings.max-jobs = 4;
+  nix.settings.cores = 10;
+  nix.daemonCPUSchedPolicy = "idle";
+  nix.daemonIOSchedClass = "idle";
+  # Builds reclaim against themselves past this instead of evicting the desktop.
+  systemd.services.nix-daemon.serviceConfig.MemoryHigh = "20G";
+  # Compressed RAM swap in front of the LUKS partition (priority 5 > -1).
+  zramSwap = {
+    enable = true;
+    memoryPercent = 50;
+  };
+  # Kill the cgroup under sustained pressure instead of livelocking.
+  systemd.oomd = {
+    enableRootSlice = true;
+    enableSystemSlice = true;
+    enableUserSlices = true;
+  };
+  # MGLRU: OOM-kill rather than evict pages used within the last second.
+  systemd.tmpfiles.rules = [ "w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000" ];
 
   # Lanzaboote signs systemd-boot and the kernels with galaxy's existing sbctl keys,
   # which moved with this NVMe. Enroll them on this machine (sbctl enroll-keys

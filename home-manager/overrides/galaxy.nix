@@ -1,5 +1,7 @@
-{ lib, ... }:
+{ lib, osConfig, ... }:
 let
+  # false when the MUX hands the display to the dGPU (horizon, gpu-mode dgpu)
+  offload = !osConfig.rockcfg.nvidia.primary;
   secrets = import ../../secrets.nix;
 in
 {
@@ -13,13 +15,13 @@ in
     mimeType = [ "text/html" "text/xml" ];
   };
 
-  home.sessionVariables = {
+  home.sessionVariables = lib.mkIf offload {
     AQ_DRM_DEVICES = "/dev/dri/igpu";
   };
 
   # Keep Discord's media engine off the offload dGPU (see pkgs/sunbird.nix).
   nixpkgs.overlays = lib.mkAfter [
-    (_final: prev: { sunbird = prev.sunbird.override { hideNvidiaCodecs = true; }; })
+    (_final: prev: { sunbird = prev.sunbird.override { hideNvidiaCodecs = offload; }; })
   ];
 
   # configure winapps

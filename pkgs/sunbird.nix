@@ -17,19 +17,19 @@
 let
   pname = "sunbird";
   # Sunbird loader release (`loader` in https://assets.sunbird.tools/version.json).
-  version = "2026.12.17.1810-f215d3acb";
+  version = "2026.12.21.2130-8e0c24c29";
   # Upstream publishes this binary at a rolling URL; update its hash and version together.
   loader = fetchurl {
     url = "https://assets.sunbird.tools/plugins/libphoenix-linux-x86_64.so";
-    hash = "sha256-+522ZpQjygPczH8j9DfSxpjMy0Q9ZmVwrRpW7wSUhlg=";
+    hash = "sha256-1jDMrnetupFr+vohsyFXzsV6aSYYzQ1JDnBsc3xcq5w=";
   };
   # The build Sunbird supports: `distros.linux-x86_64` in https://assets.sunbird.tools/discord.json.
   phoenix = stdenvNoCC.mkDerivation (finalAttrs: {
     pname = "discord-phoenix";
-    version = "2.0.101321";
+    version = "2.0.101652";
     src = fetchurl {
       url = "https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/${finalAttrs.version}/full.distro";
-      hash = "sha256-UMvHljG9H0JvAbd1MzwMLVeapOVlwifYu7X+OMYShXc=";
+      hash = "sha256-UXd5pUiBUTFOCiiwI3ZQm+iWwF7L/iNf0GJpO/kaZN0=";
     };
     nativeBuildInputs = [ brotli ];
     dontUnpack = true;

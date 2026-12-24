@@ -27,13 +27,16 @@ in
     programs.gamemode = {
       enable = true;
       settings.custom = {
-        start = [ "${systemctl} --no-ask-password start ${unit}" ];
+        start = [ "${systemctl} --no-ask-password --no-block start ${unit}" ];
         end = [ "${systemctl} --no-ask-password stop ${unit}" ];
       };
     };
 
     systemd.services.game-thp-collapse = {
       description = "Collapse Steam games' heap into huge pages while gaming";
+      # Collapsing needs free 2 MiB blocks; let the launch compaction finish first.
+      wants = mkIf config.rockcfg.gaming.compactOnStart.enable [ "game-compact-memory.service" ];
+      after = mkIf config.rockcfg.gaming.compactOnStart.enable [ "game-compact-memory.service" ];
       serviceConfig = {
         ExecStart = "${collapser}/bin/game-thp-collapse${optionalString cfg.hotFirst " --hot-first"}";
         CPUAffinity = mkIf (cfg.cpus != null) cfg.cpus;

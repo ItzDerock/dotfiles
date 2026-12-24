@@ -30,6 +30,10 @@
     # Nixpkgs
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
+    # Fast channel for packages that go stale in nixos-unstable (t3code).
+    # Bump with 'nix flake update nixpkgs-small'.
+    nixpkgs-small.url = "github:nixos/nixpkgs/nixos-unstable-small";
+
     # Home manager
     home-manager = {
       # unstable

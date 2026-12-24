@@ -1,4 +1,4 @@
-{ pkgs, lib, ... }: let
+{ inputs, pkgs, lib, ... }: let
   bash_preexec = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/rcaloras/bash-preexec/refs/heads/master/bash-preexec.sh";
     sha256 = "NF3hp2fF+rEp4tOhuPpAD4lW2AS+xdd/agN9965AZa8=";
@@ -21,6 +21,9 @@ in {
       # code editors
       vscode-fhs
       zed-editor.fhs
+
+      # coding agent gui
+      inputs.nixpkgs-small.legacyPackages.${pkgs.stdenv.hostPlatform.system}.t3code
 
       # cli tools
       imagemagick
@@ -101,6 +104,10 @@ in {
       enable = true;
       enableBashIntegration = true;
       nix-direnv.enable = true;
+      # Never re-evaluate flakes on cd; reuse the cached env and run `nix-direnv-reload` to refresh.
+      stdlib = ''
+        nix_direnv_manual_reload
+      '';
     };
 
     omp = {

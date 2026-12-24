@@ -35,8 +35,26 @@ let
   };
   caelestiaRev = builtins.substring 0 32 (builtins.baseNameOf (toString caelestiaSrc));
 
+  # Quickshell connects to Hyprland's event socket once and never again. Hyprland
+  # drops event clients that fall ~340 events behind, after which every
+  # Hyprland.* binding (bar workspaces, window title) freezes until restart.
+  # Its default.nix builds from `nix-gitignore.gitignoreSource ./.`, so patching
+  # the source there reaches the unwrapped C++ build and keeps withModules.
+  quickshell = inputs.caelestia.inputs.quickshell.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
+    withX11 = false;
+    withI3 = false;
+    nix-gitignore = pkgs.nix-gitignore // {
+      gitignoreSource = patterns: src: pkgs.applyPatches {
+        name = "quickshell-source";
+        src = pkgs.nix-gitignore.gitignoreSource patterns src;
+        patches = [ ../patches/quickshell-hyprland-ipc-reconnect.patch ];
+      };
+    };
+  };
+
   caelestia = (inputs.caelestia.packages.${pkgs.stdenv.hostPlatform.system}.default.override {
     rev = caelestiaRev;
+    inherit quickshell;
   }).overrideAttrs (_: {
     src = caelestiaSrc;
   });

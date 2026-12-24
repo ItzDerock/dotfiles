@@ -54,15 +54,19 @@ let
     runtimeInputs = [ pkgs.systemd ];
     text = ''
       profile=$(sed -n 's/^Profile=//p' /var/lib/power-profiles-daemon/state.ini)
+      # No iGPU in dGPU-only MUX mode (msi-gpu-mode.nix).
+      gt_rp0=$(cat ${gtFreq}/rp0_freq 2>/dev/null || true)
       case "$profile" in
         power-saver)
           gt_max=1200 usbc=0 shift_mode=eco super_battery=on ;;
         performance)
-          gt_max=$(cat ${gtFreq}/rp0_freq) usbc=2 shift_mode=turbo super_battery=off ;;
+          gt_max=$gt_rp0 usbc=2 shift_mode=turbo super_battery=off ;;
         *)
-          gt_max=$(cat ${gtFreq}/rp0_freq) usbc=2 shift_mode=comfort super_battery=off ;;
+          gt_max=$gt_rp0 usbc=2 shift_mode=comfort super_battery=off ;;
       esac
-      echo "$gt_max" > ${gtFreq}/max_freq
+      if [ -n "$gt_rp0" ]; then
+        echo "$gt_max" > ${gtFreq}/max_freq
+      fi
       echo "$usbc" > ${dgpuLevel}
       echo "$shift_mode" > ${msiEcDir}/shift_mode
       echo "$super_battery" > ${msiEcDir}/super_battery
@@ -90,8 +94,63 @@ let
       fi
     '';
   };
+
+  # Diagnostic (2026-12-20): after some resumes every core holds 400 MHz for
+  # about a minute; not caught yet. For 2 min after each resume this logs every
+  # 2 s what can hold the clocks down: PERF_LIMIT_REASONS (MSR 0x64F: PROCHOT,
+  # THERMAL, PL1, PL2, ...), the package thermal status (0x1B1 bit 2 = external
+  # PROCHOT, bit 10 = power limit), MMIO PL1/PL2 against measured package power,
+  # the lowest scaling_max_freq (thermald and nvidia-powerd write it), and
+  # max_perf_pct. Read with `journalctl -u resume-clock-probe -b`.
+  clockProbe = pkgs.writeShellApplication {
+    name = "resume-clock-probe";
+    runtimeInputs = [ pkgs.msr-tools pkgs.systemd ];
+    text = ''
+      names=([0]=PROCHOT [1]=THERMAL [4]=RSR [5]=RATL [6]=VR_THERM [7]=VR_TDC [8]=OTHER [10]=PL1 [11]=PL2 [12]=MAX_TURBO [13]=TURBO_ATTEN)
+      reasons() {
+        local v=$(( $1 & 0xffff )) out="" i
+        for i in "''${!names[@]}"; do
+          (( v >> i & 1 )) && out+="''${names[i]},"
+        done
+        echo "''${out:-none}"
+      }
+      uw_to_w() { echo $(( $(cat "$1") / 1000000 )); }
+
+      energy=/sys/class/powercap/intel-rapl:0/energy_uj
+      range=$(cat /sys/class/powercap/intel-rapl:0/max_energy_range_uj)
+      pkg_temp=$(grep -lx x86_pkg_temp /sys/class/thermal/thermal_zone*/type)
+      pkg_temp=''${pkg_temp%/type}/temp
+      echo "BD_PROCHOT enable (0x1FC bit 0): $(rdmsr -p 0 -f 0:0 0x1fc)"
+
+      prev=$(cat "$energy")
+      for t in $(seq 2 2 120); do
+        sleep 2
+        now=$(cat "$energy")
+        watts=$(( ((now - prev + range) % range) / 2000000 ))
+        prev=$now
+
+        cur=0 cap=999999999
+        for p in /sys/devices/system/cpu/cpufreq/policy*; do
+          f=$(cat "$p/scaling_cur_freq") m=$(cat "$p/scaling_max_freq")
+          (( f > cur )) && cur=$f
+          (( m < cap )) && cap=$m
+        done
+
+        echo "t=''${t}s fastest=$((cur / 1000))MHz min_cap=$((cap / 1000))MHz" \
+          "limits=$(reasons "$(rdmsr -p 0 -c 0x64f)")" \
+          "pkg_therm=$(rdmsr -p 0 -c 0x1b1)" \
+          "pkg=''${watts}W/PL1 $(uw_to_w ${rapl}/constraint_0_power_limit_uw)W/PL2 $(uw_to_w ${rapl}/constraint_1_power_limit_uw)W" \
+          "temp=$(( $(cat "$pkg_temp") / 1000 ))C" \
+          "max_perf_pct=$(cat /sys/devices/system/cpu/intel_pstate/max_perf_pct)" \
+          "ac=$(cat /sys/class/power_supply/ADP1/online) usbc_pd=$(cat ${usbcPd})" \
+          "thermald=$(systemctl is-active thermald.service || true)"
+      done
+    '';
+  };
 in
 {
+  imports = [ ./msi-gpu-mode.nix ];
+
   # BE213 needs >=7.1; the pinned CachyOS release currently supplies 7.3.6.
   # https://www.intel.com/content/www/us/en/support/articles/000005511/wireless.html
   boot.kernelPackages = pkgs.cachyosKernels.linuxPackages-cachyos-latest-lto-x86_64-v3;
@@ -198,6 +257,18 @@ in
   powerManagement.resumeCommands = ''
     ${lib.getExe profileApply}
   '';
+  # Runs once suspend.target is reached, i.e. after resume, alongside the
+  # resume commands above.
+  hardware.cpu.x86.msr.enable = true;
+  systemd.services.resume-clock-probe = {
+    description = "Log CPU clock limits for 2 min after resume";
+    wantedBy = [ "suspend.target" ];
+    after = [ "suspend.target" ];
+    serviceConfig = {
+      Type = "exec";
+      ExecStart = lib.getExe clockProbe;
+    };
+  };
 
   # Speaker EQ, measured with a Samson G-Track Pro (omni, ~55 cm, 5 positions +
   # per-channel; ~/speaker-cal) and fitted to: flat 1-8 kHz, slight low-mid lift.

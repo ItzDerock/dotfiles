@@ -37,6 +37,7 @@
     ./sunshine.nix
     ./game-thp.nix
     ./game-cpu-idle.nix
+    ./game-compact.nix
   ];
 
   # TODO: remove me once root ca revokation propogates

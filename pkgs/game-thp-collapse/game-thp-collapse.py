@@ -238,14 +238,6 @@ def collapse_pid(pid, budget_chunks, min_present, dry_run, failed, pmu):
     return attempted, ok, errors, hot
 
 
-def compact():
-    try:
-        with open("/proc/sys/vm/compact_memory", "w") as f:
-            f.write("1")
-    except OSError as e:
-        print(f"compaction failed: {e}", flush=True)
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--interval", type=float, default=30, help="seconds between passes")
@@ -263,8 +255,6 @@ def main():
     if args.hot_first and pmu is None:
         print("Panther Lake P-core PMU unavailable; using gap order", flush=True)
     failed = {}
-    if not args.dry_run:
-        compact()
     while True:
         started = time.monotonic()
         live = set(steam_game_pids(args.min_anon_mb << 10))

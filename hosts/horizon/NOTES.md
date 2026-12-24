@@ -106,6 +106,37 @@ are conditional. Photograph the current values before changing anything.
   Native ASPM settings. MSI's bundled guide uses a FAT32 stick and
   **Advanced → UEFI BIOS Update** with AC power connected throughout.
 
+## Display MUX switching (2026-12-24)
+
+`gpu-mode dgpu` / `gpu-mode hybrid` / `gpu-mode status`
+(`nixos/laptops/msi-gpu-mode.nix`, `pkgs/msi-gpu-mode.py`). Hybrid → discrete
+worked on 2026-12-24 with a plain reboot; the way back is not tested yet. The
+protocol below was read out of the `.114` image
+(UEFIExtract, objdump, iasl) and agrees with
+[msi-gpu-switcher](https://github.com/ElXreno/msi-gpu-switcher),
+[msi-gpu-mode](https://github.com/ege-adam/msi-gpu-mode) and
+[msi-gpu-mux-switch](https://github.com/steelbrain/msi-gpu-mux-switch).
+
+- `MsiDCVarData` (20 bytes) data byte 5: bits 0-1 requested mode (0 hybrid,
+  1 discrete, 2 iGPU only), bits 2-3 current mode (`MsiBoardDxe` refreshes
+  them), bit 4 switch supported, bit 5 iGPU only supported, bit 6 discrete
+  **not** supported. Hybrid reads `0x30`.
+- Writing the variable alone does nothing. EC `0xD1` bit 0 → `_Q90` → SMI
+  `0x11` (`MsiSGSmm`) copies the request to CMOS `0x4E` and sets `0xD1` bit 2
+  for discrete, then bit 1 as the acknowledgement.
+- At boot `MsiSG` applies the request only if CMOS and the variable agree, else
+  it keeps the current mode. It then writes the setup options ("MSI VGA MODE",
+  `Setup` 0x531; Primary Display and Internal Graphics, `SaSetup` 0x49/0x4A)
+  and does a full reset (`0xCF9 = 0x0E`), so expect one extra restart.
+- Discrete sets Internal Graphics to Disabled: no `00:02.0`, no `/dev/dri/igpu`,
+  no Quick Sync, dGPU always on. Hence the `dgpu` specialisation.
+- Seen in discrete mode: the panel is still `eDP-1`, backlight is `nvidia_0`,
+  TPM unlock works. The dGPU exposes only `eDP-1` and `HDMI-A-1`; `DP-1`/`DP-2`
+  (USB-C) belonged to the iGPU, so expect no USB-C monitors. The panel lists
+  only 240 Hz, so power-saver's 120 Hz mode may not apply (not tested).
+- Recovery: BIOS setup → "MSI VGA MODE" → MS-Hybrid MODE, then
+  `sudo bootctl set-default ""` (or pick the normal entry in the boot menu).
+
 ## Power findings (2026-12-03)
 
 Measured on battery, power-saver profile, brightness 200/400, dark desktop.
@@ -433,6 +464,13 @@ samples and ~21% of its L3 misses, so online matches cost less.
   not measured.
 - The collapse service's first run failed: `/proc/<pid>/pagemap` is 0400
   owned by the game's uid, so it needs `CAP_DAC_READ_SEARCH` as well.
+- Compaction (2026-12-20): `game-thp-collapse` compacted memory once at its
+  own start; moved to `nixos/game-compact.nix`
+  (`rockcfg.gaming.compactOnStart`) so every GameMode game gets free 2 MiB
+  blocks to fault into while loading. In collapser logs the first pass after
+  compaction often succeeded (468/512 chunks on 2026-12-18) but passes a few
+  minutes in mostly failed with ENOMEM (2/512 on 2026-12-19): one compaction
+  doesn't hold for a whole session.
 
 ## Audio
 
