@@ -69,6 +69,12 @@ in
     printing.enable = true;
     laptop.enable = true;
     wireplumber.enable = true;
+    virtualSurround = {
+      enable = true;
+      # Razer BlackShark V3 Pro; its USB interface is plain stereo.
+      target = "alsa_output.usb-Razer_Inc_BlackShark_V3_Pro_0000000000000000-00.analog-stereo";
+      usb = { vendor = "1532"; product = "0577"; };
+    };
     nvidia.enable = true;
     vpn.wireguard.enable = true;
     instantreplay.enable = true;

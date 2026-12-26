@@ -17,6 +17,7 @@
     ./power.nix
     ./laptop.nix
     ./wireplumber.nix
+    ./virtual-surround.nix
     ./printing.nix
     ./vpn.nix
     ./docker.nix
