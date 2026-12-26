@@ -1,3 +1,5 @@
 result
 secrets.nix
 .commandcode/
+
+__pycache__
